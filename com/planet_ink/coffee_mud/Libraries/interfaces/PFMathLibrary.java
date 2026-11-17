@@ -13,10 +13,9 @@ public interface PFMathLibrary extends CMLibrary{
      * Main rolling function for Pathfinder calculation
      * @param dice
      * @param rolls
-     * @param modifier
      * @return
      */
-    public RollResult multiRoller(ArrayList<Die> dice, ArrayList<Integer> rolls, int modifier);
+    public RollResult multiRoller(ArrayList<Die> dice, ArrayList<Integer> rolls);
 
     /**
      * Calculates distance between 2 grid positions
@@ -37,5 +36,5 @@ public interface PFMathLibrary extends CMLibrary{
      * @param
      * @return
      */
-    public DegreeOfSuccess successResolver(int roll, int check);
+    public DegreeOfSuccess successResolver(int roll, int check, boolean critSuccess, boolean critFail);
 }

@@ -28,6 +28,7 @@ public class RollResult {
 
     public void addResult(Die die, int result){
         this.results.add(new DieResult(die, result));
+        this.calculateTotal();
     }
 
     @Override

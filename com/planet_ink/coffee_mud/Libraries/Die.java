@@ -15,5 +15,5 @@ public enum Die {
         this.value = i;
     }
 
-    public int dieValue(){ return this.value; }
+    public int getValue(){ return this.value; }
 }
