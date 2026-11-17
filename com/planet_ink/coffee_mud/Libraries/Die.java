@@ -9,8 +9,11 @@ public enum Die {
     D20(20),
     D100(100)
     ;
+
     private final int value;
     Die(int i) {
         this.value = i;
     }
+
+    public int dieValue(){ return this.value; }
 }

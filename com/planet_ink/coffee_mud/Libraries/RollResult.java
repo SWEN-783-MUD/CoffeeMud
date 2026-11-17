@@ -8,26 +8,34 @@ import java.util.List;
  * To be utilized in implementing PathfinderMath lib.
  */
 public class RollResult {
-    private int total;
-    /**
-     * Holds each element in the array is a tuple of 2 values
-     * The first is the type of die
-     * The second is its result
-     */
-    private ArrayList<ArrayList<Integer>> results;
 
-    public RollResult(){}
+    private int total;
+    private ArrayList<DieResult> results;
+
+    public RollResult(){
+        this.total = 0;
+        this.results = new ArrayList<DieResult>();
+    }
 
     public int getTotal(){ return this.total; }
-    public ArrayList<ArrayList<Integer>> getResults(){ return this.results; }
+    public ArrayList<DieResult> getResults(){ return this.results; }
 
     // Calculates the current sum of stored values
     public void calculateTotal(){
-        for (ArrayList<Integer> result : this.results)
-            this.total += result.get(1);
+        for (DieResult result : this.results)
+            this.total += result.result();
     }
 
-    public void addResult(int die, int result){
-        this.results.add(new ArrayList<>(List.of(die,result)));
+    public void addResult(Die die, int result){
+        this.results.add(new DieResult(die, result));
+    }
+
+    @Override
+    public String toString() {
+        String breakdown = "{";
+        for(DieResult result : this.results){
+            breakdown += ", " + result.toString() + ": " + result.result();
+        }
+        return breakdown + "}";
     }
 }
