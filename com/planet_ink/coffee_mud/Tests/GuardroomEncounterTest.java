@@ -36,6 +36,7 @@ public class GuardroomEncounterTest extends StdTest
 {
 	private static final String AREA_PROPERTY = "coffeemud.encounterArea";
 	private static final String GUARDROOM_PROPERTY = "coffeemud.tacticalGuardroomId";
+	private static final String DEFAULT_PROPERTY = "coffeemud.tacticalDefaultLayouts";
 
 	/** {@inheritDoc} */
 	@Override
@@ -64,6 +65,7 @@ public class GuardroomEncounterTest extends StdTest
 		final MOB guard = CMClass.getMOB("StdMOB");
 		final String oldArea = System.setProperty(AREA_PROPERTY, area.Name());
 		final String oldGuardroom = System.setProperty(GUARDROOM_PROPERTY, guardroom.roomID());
+		final String oldDefault = System.setProperty(DEFAULT_PROPERTY, "false");
 		try
 		{
 			checkInvalidLayouts();
@@ -83,6 +85,7 @@ public class GuardroomEncounterTest extends StdTest
 					"Survey and combat must use the same terrain, walls and coordinates");
 				checkManualOpening(manager, alice, bob, guard, southHall, layout);
 				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
+				checkDefaultRoom(westHall, guardroom, guard, layout, suffix);
 			}
 			return null;
 		}
@@ -94,6 +97,7 @@ public class GuardroomEncounterTest extends StdTest
 		{
 			restoreProperty(AREA_PROPERTY, oldArea);
 			restoreProperty(GUARDROOM_PROPERTY, oldGuardroom);
+			restoreProperty(DEFAULT_PROPERTY, oldDefault);
 			guard.destroy();
 			guardroom.destroy();
 			westHall.destroy();
@@ -406,6 +410,47 @@ public class GuardroomEncounterTest extends StdTest
 		finally
 		{
 			manager.setEntryTrigger(null);
+		}
+	}
+
+	private static void checkDefaultRoom(final Room westHall, final Room guardroom, final MOB guard,
+										 final TacticalLayout authored, final String suffix)
+	{
+		System.setProperty(DEFAULT_PROPERTY, "true");
+		check(CMLib.tacticalRooms().layoutFor(guardroom).get().layout() == authored,
+			"The explicit guardroom layout must take precedence over the area's fallback");
+
+		final String enabledArea = System.setProperty(AREA_PROPERTY, "Outside" + suffix);
+		try
+		{
+			check(!CMLib.tacticalRooms().layoutFor(westHall).isPresent(),
+				"The default must be limited to the enabled encounter area");
+		}
+		finally
+		{
+			restoreProperty(AREA_PROPERTY, enabledArea);
+		}
+
+		final TacticalRoomLayout fallback = CMLib.tacticalRooms().layoutFor(westHall).orElseThrow(AssertionError::new);
+		check(fallback.layout().width() == 7 && fallback.layout().height() == 7
+			&& fallback.entranceStarts(Directions.EAST).size() == 6,
+			"The default should provide open terrain and starting spaces for the standard party");
+
+		westHall.bringMobHere(guard, false);
+		try(TestPlayer explorer = new TestPlayer("Default" + suffix, westHall))
+		{
+			final String survey = explorer.command("SURVEY");
+			check(survey.contains("East: G4") && !survey.contains("West:") && !survey.contains("South:"),
+				"The default survey should list only entrance areas with visible exits");
+
+			check(explorer.command("KILL", "Guard").contains("Tactical map"),
+				"A room using the default layout should open a playable tactical encounter");
+			final EncounterManager manager = westHall.getEncounterManager();
+			final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
+			check(encounter.tacticalLayout().orElse(null) == fallback.layout(), "Survey and combat must share the default grid");
+			checkPlacement(encounter, 0, explorer.getMob(), ExplorationContext.UNKNOWN_ENTRY, "C4");
+			checkPlacement(encounter, 1, guard, ExplorationContext.UNKNOWN_ENTRY, "E4");
+			finish(manager, encounter);
 		}
 	}
 

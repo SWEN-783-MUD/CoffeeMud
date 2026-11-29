@@ -159,6 +159,19 @@ a pair of adjacent coordinates. Starting lists are space-separated and
 must reference walkable tiles. The first library associates this one
 resource with one room ID.
 
+## Enable a default layout
+
+To give other rooms in the configured encounter area a tactical board, add
+`-Dcoffeemud.tacticalDefaultLayouts=true` to the server JVM. This uses
+`resources/tactical/default-room.properties`, an open 7-by-7 board with
+cardinal starts for the standard six-player party and separate NPC starts.
+The configured guardroom retains its authored board. Rooms outside the
+encounter area keep ordinary room behavior.
+
+When the flag is off, an unassigned room has no tactical board. An assigned
+layout that failed to load is reported as unavailable instead of using a
+different board.
+
 ## Survey a room before combat
 
 Use `SURVEY` in an observable room with a tactical layout. The command shares
