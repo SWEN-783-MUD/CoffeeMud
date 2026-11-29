@@ -10,9 +10,11 @@ import com.planet_ink.coffee_mud.Areas.interfaces.Area;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
 import com.planet_ink.coffee_mud.Common.interfaces.Session;
+import com.planet_ink.coffee_mud.Exits.interfaces.Exit;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
@@ -68,14 +70,17 @@ public class GuardroomEncounterTest extends StdTest
 			connect(westHall, Directions.EAST, guardroom, Directions.WEST);
 			connect(southHall, Directions.NORTH, guardroom, Directions.SOUTH);
 			guard.setName("Guard");
-			guardroom.bringMobHere(guard, false);
+			guard.setDisplayText("A guard stands here.");
 			check(!CMLib.tacticalRooms().layoutFor(westHall).isPresent(), "Only the configured room gets a layout");
 
 			final EncounterManager manager = guardroom.getEncounterManager();
 			try(TestPlayer alice = new TestPlayer("Alice" + suffix, westHall);
 				TestPlayer bob = new TestPlayer("Bob" + suffix, westHall))
 			{
+				final String survey = checkSurvey(manager, bob, guard, westHall);
 				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard);
+				check(survey.contains(plainText(TacticalEncounterText.renderTerrain(layout))),
+					"Survey and combat must use the same terrain, walls and coordinates");
 				checkManualOpening(manager, alice, bob, guard, southHall, layout);
 				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
 			}
@@ -95,6 +100,70 @@ public class GuardroomEncounterTest extends StdTest
 			southHall.destroy();
 			area.destroy();
 		}
+	}
+
+	private static String checkSurvey(final EncounterManager manager, final TestPlayer bob, final MOB guard,
+									  final Room westHall)
+	{
+		check(bob.command("SURVEY").contains("no tactical layout"), "An unassigned room should offer LOOK instead");
+		final Room room = manager.getRoom();
+		bob.command("EAST");
+		check(bob.getMob().location() == room, "Bob should reach the guardroom by ordinary movement");
+
+		final ExplorationContext approach = CMLib.parties().explorationContext(bob.getMob());
+		final double actions = bob.getMob().actions();
+		final String survey = plainText(bob.command("SURVEY"));
+		check(survey.contains("Tactical survey") && survey.contains("A B C D E")
+			&& survey.contains("1  . .|. . .") && survey.contains("2  . . # . .") && survey.contains("3  . T . . .")
+			&& survey.contains("West: A2, A3, A1, A4") && survey.contains("South: C4, D4, B4, E4"),
+			"The empty room survey should show its terrain, wall and both entrances: " + survey);
+		final ExplorationContext after = CMLib.parties().explorationContext(bob.getMob());
+		check(manager.getEncounter() == null && !bob.getMob().isInCombat() && bob.getMob().location() == room
+			&& bob.getMob().actions() == actions && after.entrySide == approach.entrySide && after.activity == approach.activity,
+			"Survey should leave encounter state, actions, room and approach alone");
+
+		final Exit south = room.getExitInDir(Directions.SOUTH);
+		final int originalExitDisposition = south.basePhyStats().disposition();
+		south.basePhyStats().setDisposition(originalExitDisposition | PhyStats.IS_HIDDEN);
+		south.recoverPhyStats();
+		try
+		{
+			final String hiddenExit = bob.command("SURVEY");
+			check(hiddenExit.contains("West: A2") && !hiddenExit.contains("South:"),
+				"Survey must hide the coordinates of a concealed exit");
+		}
+		finally
+		{
+			south.basePhyStats().setDisposition(originalExitDisposition);
+			south.recoverPhyStats();
+		}
+
+		final int originalGuardDisposition = guard.basePhyStats().disposition();
+		guard.basePhyStats().setDisposition(originalGuardDisposition | PhyStats.IS_INVISIBLE);
+		guard.recoverPhyStats();
+		room.bringMobHere(guard, false);
+		try
+		{
+			check(!CMLib.flags().canBeSeenBy(guard, bob.getMob()) && survey.equals(plainText(bob.command("SURVEY"))),
+				"Adding an undetected creature should have no effect on the survey");
+		}
+		finally
+		{
+			guard.basePhyStats().setDisposition(originalGuardDisposition);
+			guard.recoverPhyStats();
+		}
+		check(bob.command("LOOK").contains("A guard stands here"), "LOOK should still describe visible creatures");
+		check(survey.equals(plainText(bob.command("SURVEY"))), "Survey should remain a terrain-only view");
+
+		bob.command("WEST");
+		check(bob.getMob().location() == westHall && manager.getEncounter() == null,
+			"Bob should be free to leave after surveying");
+		return survey;
+	}
+
+	private static String plainText(final String output)
+	{
+		return CMStrings.removeColors(output).replace("\r", "").trim();
 	}
 
 	private static TacticalLayout checkPartyArrival(final EncounterManager manager, final TestPlayer alice,
@@ -129,6 +198,8 @@ public class GuardroomEncounterTest extends StdTest
 		final EncounterParticipant ally = encounter.getParticipants().get(1);
 		check(encounter.getState() == GeneralEncounter.State.ACTIVE && encounter.getCurrentParticipant() == leader,
 			"The configured guardroom should start the opener's movement turn");
+		check(alice.command("SURVEY").contains("Wait until the encounter ends"),
+			"An active participant should use the combat map");
 		final String map = alice.command("TACTICALMAP");
 		check(map.contains("Tactical map") && map.contains("A B C D E") && map.contains("You [A2]")
 			&& map.contains("Sight: Full Board") && map.contains("Guard [E2]") && map.contains("Your turn")

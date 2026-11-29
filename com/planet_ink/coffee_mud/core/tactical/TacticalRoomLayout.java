@@ -72,6 +72,16 @@ public final class TacticalRoomLayout
 	}
 
 	/**
+	 * Returns the authored starting area for a specific entrance.
+	 * @param entrySide the direction back through the doorway from this room
+	 * @return read-only starting tiles, or an empty list if this side has no authored area
+	 */
+	public List<GridCoordinate> entranceStarts(final int entrySide)
+	{
+		return entrances.getOrDefault(Integer.valueOf(entrySide), Collections.emptyList());
+	}
+
+	/**
 	 * Finds the ordered starting tiles for the participant's approach.
 	 * @param entrySide the CoffeeMud direction back through the entry into the room
 	 * @param npc whether the participant uses an NPC starting area

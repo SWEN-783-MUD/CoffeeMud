@@ -159,6 +159,18 @@ a pair of adjacent coordinates. Starting lists are space-separated and
 must reference walkable tiles. The first library associates this one
 resource with one room ID.
 
+## Survey a room before combat
+
+Use `SURVEY` in an observable room with a tactical layout. The command shares
+the terrain renderer and coordinates with `TACTICALMAP`. Each listed entrance
+shows the authored starting area for a visible CoffeeMud exit. Unmapped
+arrivals, NPC starts and participant positions stay out of the survey. Use
+`LOOK` for visible creatures and other ordinary room details.
+
+Survey costs no actions and leaves the player in ordinary room exploration.
+The guardroom's tactical map becomes available to enrolled players when the
+encounter opens.
+
 ## Play the first movement turn
 
 In the configured guardroom, use `KILL <guard name>` to open the encounter

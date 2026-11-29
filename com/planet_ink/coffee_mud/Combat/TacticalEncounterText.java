@@ -1,6 +1,7 @@
 package com.planet_ink.coffee_mud.Combat;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -10,9 +11,10 @@ import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
 
-/** The shared text presentation for an encounter participant's permitted view. */
+/** Formats tactical terrain and an encounter participant's permitted view. */
 public final class TacticalEncounterText
 {
 	private TacticalEncounterText()
@@ -41,6 +43,18 @@ public final class TacticalEncounterText
 	}
 
 	/**
+	 * Formats the room terrain and legend without participant markers.
+	 * @param layout the room's authored geometry
+	 * @return the terrain text using CoffeeMud line endings
+	 */
+	public static String renderTerrain(final TacticalLayout layout)
+	{
+		final StringBuilder out = new StringBuilder();
+		appendTerrain(out, TacticalLayoutText.render(layout));
+		return out.toString();
+	}
+
+	/**
 	 * Formats the board, legend, and turn line with CoffeeMud presentation codes.
 	 * @param view the viewer's permitted snapshot
 	 * @return the same text used by the tactical map command and browser panel
@@ -61,9 +75,7 @@ public final class TacticalEncounterText
 		out.append(view.sightMode() == SightMode.LIMITED ? CMLib.lang().L("Sight: Limited") : CMLib.lang().L("Sight: Full Board"))
 			.append("\n\r");
 
-		for(final String line : TacticalLayoutText.renderWithMarkers(view.layout(), markers))
-			out.append(line).append("\n\r");
-		out.append(CMLib.lang().L("\n\r. Floor   T Low obstacle   # Solid obstacle   | - Wall\n\r"));
+		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers));
 		out.append(roster);
 
 		if(view.hasActiveTurn())
@@ -77,5 +89,12 @@ public final class TacticalEncounterText
 					view.visibleTurn().map(Combatant::name).orElseGet(() -> CMLib.lang().L("Unseen participant"))));
 		}
 		return out.toString();
+	}
+
+	private static void appendTerrain(final StringBuilder out, final List<String> lines)
+	{
+		for(final String line : lines)
+			out.append(line).append("\n\r");
+		out.append(CMLib.lang().L("\n\r. Floor   T Low obstacle   # Solid obstacle   | - Wall\n\r"));
 	}
 }
