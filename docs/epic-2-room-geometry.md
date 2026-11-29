@@ -195,7 +195,10 @@ Use `STRIDE <coordinate>` on the active turn. This guardroom uses a preset
 Speed of 25 feet. The command finds a lowest-cost route, rechecks it against
 the live board, spends one encounter action, and redraws the map. It can
 cross standing party members and must finish on a free tile. A rejected
-move leaves positions, actions, and diagonal usage intact.
+move leaves positions, actions, and diagonal usage intact. Ordinary room exits
+are unavailable to participants while the tactical encounter is in progress.
+After the encounter ends, continue exploring with the usual directional
+commands.
 
 This uses the merged Epic 3 initiation and turn-management rules. A living
 'teammate who is already in the room can be enrolled and placed even if they

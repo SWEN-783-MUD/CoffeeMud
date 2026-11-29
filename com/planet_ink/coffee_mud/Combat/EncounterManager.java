@@ -332,7 +332,24 @@ public class EncounterManager
 	 */
 	public boolean restricts(final MOB player)
 	{
+		return restricts(encounter, player);
+	}
+
+	/**
+	 * Checks whether the active tactical encounter keeps the player in this room.
+	 * The tracker and party travel use this lock-free read before ordinary exit movement.
+	 * @param player the character trying to leave through an exit
+	 * @return whether the character still belongs to this room's tactical encounter
+	 */
+	public boolean restrictsTacticalTravel(final MOB player)
+	{
 		final Encounter current = encounter;
+		return (current instanceof GeneralEncounter) && ((GeneralEncounter)current).tacticalLayout().isPresent()
+			&& restricts(current, player);
+	}
+
+	private static boolean restricts(final Encounter current, final MOB player)
+	{
 		if(!(current instanceof GeneralEncounter) || (((GeneralEncounter)current).getState() == GeneralEncounter.State.COMPLETED))
 			return false;
 

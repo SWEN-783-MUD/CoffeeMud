@@ -1824,6 +1824,14 @@ public class MUDTracker extends StdLibrary implements TrackingLibrary
 		final Room thisRoom=mob.location();
 		if(thisRoom==null)
 			return false;
+
+		final EncounterManager encounterManager = thisRoom.getEncounterManager();
+		if(!always && (encounterManager != null) && encounterManager.restrictsTacticalTravel(mob))
+		{
+			mob.tell(L("You can't leave through a room exit during a tactical encounter. Use STRIDE to move on the grid."));
+			return false;
+		}
+
 		final Room destRoom=thisRoom.getRoomInDir(directionCode);
 		final Exit exit=thisRoom.getExitInDir(directionCode);
 		if(destRoom==null)

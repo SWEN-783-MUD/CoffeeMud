@@ -110,9 +110,11 @@ public class GuardroomEncounterTest extends StdTest
 									  final Room westHall)
 	{
 		check(bob.command("SURVEY").contains("no tactical layout"), "An unassigned room should offer LOOK instead");
+		check(bob.command("NORTH").contains("can't go that way") && bob.getMob().location() == westHall,
+			"An invalid direction should leave Bob in the hall");
 		final Room room = manager.getRoom();
-		bob.command("EAST");
-		check(bob.getMob().location() == room, "Bob should reach the guardroom by ordinary movement");
+		check(bob.command("EAST").contains("Guardroom") && bob.getMob().location() == room,
+			"Ordinary movement should show the destination room and update Bob's room");
 
 		final ExplorationContext approach = CMLib.parties().explorationContext(bob.getMob());
 		final double actions = bob.getMob().actions();
@@ -184,6 +186,11 @@ public class GuardroomEncounterTest extends StdTest
 		checkPlacement(encounter, 1, bob.getMob(), Directions.WEST, "A3");
 		checkPlacement(encounter, 2, guard, ExplorationContext.UNKNOWN_ENTRY, "E2");
 
+		final String escape = alice.command("WEST");
+		check(escape.contains("can't leave through a room exit") && alice.getMob().location() == manager.getRoom(),
+			"Normal movement through a valid room exit must be blocked during tactical combat");
+		checkResources(encounter, encounter.getParticipants().get(0), "A2", 3, 0);
+
 		final TacticalLayout layout = encounter.tacticalLayout().orElseThrow(AssertionError::new);
 		check(layout.terrainAt(GridCoordinate.parse("C2")).orElse(null) == GridTerrain.SOLID_OBSTACLE
 			&& layout.hasWall(GridEdge.between(GridCoordinate.parse("B1"), GridCoordinate.parse("C1"))),
@@ -193,6 +200,9 @@ public class GuardroomEncounterTest extends StdTest
 		finish(manager, encounter);
 		check(Boolean.FALSE.equals(browserSnapshot(alice).get("active")), "The closed encounter should clear the browser view");
 		manager.setEntryTrigger(null);
+
+		check(alice.command("WEST").contains("West Hall") && alice.getMob().location() != manager.getRoom(),
+			"Completing the encounter must make ordinary exit movement available again");
 		return layout;
 	}
 
