@@ -20,6 +20,7 @@ import com.planet_ink.coffee_mud.core.tactical.StridePathfinder;
 import com.planet_ink.coffee_mud.core.tactical.StridePreview;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalSight;
 
 /**
@@ -44,6 +45,7 @@ public class GeneralEncounter implements Encounter
 	}
 
 	private final List<EncounterParticipant> participants;
+	private final TacticalRoomLayout roomLayout;
 	private final EncounterOccupancy<EncounterParticipant> occupancy;
 	private final TacticalSight sight;
 	private final TacticalMelee melee;
@@ -107,19 +109,26 @@ public class GeneralEncounter implements Encounter
 	 */
 	public GeneralEncounter(final List<EncounterParticipant> initialParticipants)
 	{
-		this(initialParticipants, null);
+		this(initialParticipants, null, null);
 	}
 
-	GeneralEncounter(final List<EncounterParticipant> initialParticipants,
+	GeneralEncounter(final List<EncounterParticipant> initialParticipants, final TacticalRoomLayout roomLayout,
 					 final EncounterOccupancy<EncounterParticipant> occupancy)
 	{
 		final List<EncounterParticipant> copy=new ArrayList<EncounterParticipant>(initialParticipants);
 		for(final EncounterParticipant participant : copy)
 			Objects.requireNonNull(participant, "participant");
 		participants=Collections.unmodifiableList(copy);
+		this.roomLayout=roomLayout;
 		this.occupancy=occupancy;
 		sight = occupancy == null ? null : new TacticalSight(occupancy.layout());
 		melee = occupancy == null ? null : new TacticalMelee(occupancy.layout());
+	}
+
+	/** @return the fixed room layout including entrance areas, or null for a non-tactical encounter */
+	TacticalRoomLayout roomLayout()
+	{
+		return roomLayout;
 	}
 
 	/** @return the tactical layout, if configured for this encounter */

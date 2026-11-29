@@ -218,10 +218,11 @@ public class EncounterManager
 	// Both opening paths use the merged roster. Failed placement leaves the room and native combat alone.
 	private boolean registerPending(final List<EncounterParticipant> participants)
 	{
+		final TacticalRoomLayout authored;
 		final EncounterOccupancy<EncounterParticipant> occupancy;
 		try
 		{
-			final TacticalRoomLayout authored = CMLib.tacticalRooms().layoutFor(room).orElse(null);
+			authored = CMLib.tacticalRooms().layoutFor(room).orElse(null);
 			occupancy = authored == null ? null : placeParticipants(participants, authored);
 		}
 		catch(final IllegalStateException error)
@@ -230,8 +231,8 @@ public class EncounterManager
 			return false;
 		}
 
-		final GeneralEncounter opened = new GeneralEncounter(participants, occupancy);
-		// The guardroom fixture finishes setup synchronously after placing the entire roster.
+		final GeneralEncounter opened = new GeneralEncounter(participants, authored, occupancy);
+		// Tactical setup finishes synchronously after placing the entire roster.
 		if(occupancy != null)
 			opened.activate();
 

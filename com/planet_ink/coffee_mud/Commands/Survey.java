@@ -1,18 +1,14 @@
 package com.planet_ink.coffee_mud.Commands;
 
 import java.util.List;
-import java.util.StringJoiner;
 
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.Common.interfaces.Climate;
-import com.planet_ink.coffee_mud.Exits.interfaces.Exit;
 import com.planet_ink.coffee_mud.Libraries.interfaces.CMFlagLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
-import com.planet_ink.coffee_mud.core.Directions;
-import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /** Shows the observable tactical terrain of the player's current exploration room. */
@@ -74,42 +70,11 @@ public class Survey extends StdCommand
 
 		final StringBuilder view = new StringBuilder(L("^HTactical survey^N\n\r"));
 		view.append(TacticalEncounterText.renderTerrain(authored.layout()));
-		appendEntrances(view, room, mob, authored);
+		view.append(TacticalEncounterText.renderKnownEntrances(authored, room, mob));
 
 		if((mob.location() == room) && room.isInhabitant(mob))
 			mob.tell(view.toString());
 		return false;
-	}
-
-	private void appendEntrances(final StringBuilder view, final Room room, final MOB viewer,
-								 final TacticalRoomLayout authored)
-	{
-		final Directions.DirType directionType = CMLib.flags().getDirType(room);
-		boolean found = false;
-		for(final int direction : Directions.DISPLAY_CODES())
-		{
-			final List<GridCoordinate> starts = authored.entranceStarts(direction);
-			if(starts.isEmpty())
-				continue;
-
-			// Authored starts only appear if the exit itself is observable from this room.
-			final Room destination = room.getRoomInDir(direction);
-			final Exit exit = room.getExitInDir(direction);
-			if((destination == null) || (exit == null) || !CMLib.flags().canBeSeenBy(exit, viewer)
-			|| (exit.viewableText(viewer, destination).length() == 0))
-				continue;
-
-			if(!found)
-			{
-				view.append(L("\n\r^HKnown entrances^N\n\r"));
-				found = true;
-			}
-			final StringJoiner labels = new StringJoiner(", ");
-			for(final GridCoordinate tile : starts)
-				labels.add(tile.label());
-			view.append(L("@x1: @x2\n\r", CMLib.directions().getDirectionName(direction, directionType),
-				labels.toString()));
-		}
 	}
 
 	/** {@inheritDoc} */

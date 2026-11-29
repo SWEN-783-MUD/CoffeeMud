@@ -4,15 +4,21 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.StringJoiner;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
+import com.planet_ink.coffee_mud.Common.interfaces.Climate;
+import com.planet_ink.coffee_mud.Exits.interfaces.Exit;
+import com.planet_ink.coffee_mud.Libraries.interfaces.CMFlagLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /** Formats tactical terrain and an encounter participant's permitted view. */
 public final class TacticalEncounterText
@@ -22,12 +28,12 @@ public final class TacticalEncounterText
 	}
 
 	/**
-	 * Looks up the viewer's tactical view in their current room.
+	 * Formats the viewer's permitted tactical map in their current room.
 	 * @param viewer the character viewing the encounter
 	 * @param selectedMode a new mode, or null to use the selected mode
 	 * @return the permitted view, or empty when the viewer has no live tactical encounter here
 	 */
-	public static Optional<TacticalEncounterView> viewFor(final MOB viewer, final SightMode selectedMode)
+	public static Optional<String> textFor(final MOB viewer, final SightMode selectedMode)
 	{
 		final Room room = viewer.location();
 		final EncounterManager manager = room == null ? null : room.getEncounterManager();
@@ -35,11 +41,16 @@ public final class TacticalEncounterText
 		if(!(current instanceof GeneralEncounter) || !room.isInhabitant(viewer))
 			return Optional.empty();
 
-		final Optional<TacticalEncounterView> view = ((GeneralEncounter)current).tacticalView(viewer, selectedMode);
+		final GeneralEncounter encounter = (GeneralEncounter)current;
+		final TacticalEncounterView view = encounter.tacticalView(viewer, selectedMode).orElse(null);
+		if(view == null)
+			return Optional.empty();
+
+		final String text = render(view, renderKnownEntrances(encounter.roomLayout(), room, viewer));
 
 		// Travel or encounter completion may have invalidated the view while it was being built.
 		return (manager.getEncounter() == current) && (viewer.location() == room) && room.isInhabitant(viewer)
-			? view : Optional.empty();
+			? Optional.of(text) : Optional.empty();
 	}
 
 	/**
@@ -55,11 +66,46 @@ public final class TacticalEncounterText
 	}
 
 	/**
-	 * Formats the board, legend, and turn line with CoffeeMud presentation codes.
-	 * @param view the viewer's permitted snapshot
-	 * @return the same text used by the tactical map command and browser panel
+	 * Lists the authored areas of exits the viewer can currently observe.
+	 * @param authored the room layout used for survey or encounter setup
+	 * @param room the viewer's current room
+	 * @param viewer the character viewing the room
+	 * @return a localized list with CoffeeMud line endings, or an empty string
 	 */
-	public static String render(final TacticalEncounterView view)
+	public static String renderKnownEntrances(final TacticalRoomLayout authored, final Room room, final MOB viewer)
+	{
+		final CMFlagLibrary flags = CMLib.flags();
+		if(!flags.canSee(viewer) || !flags.canBeSeenBy(room, viewer)
+		|| ((room.getArea() != null) && (room.getArea().getClimateObj().weatherType(room) == Climate.WEATHER_FOG)))
+			return "";
+
+		final Directions.DirType directionType = flags.getDirType(room);
+		final StringBuilder exits = new StringBuilder();
+		for(final int direction : Directions.DISPLAY_CODES())
+		{
+			final List<GridCoordinate> starts = authored.entranceStarts(direction);
+			if(starts.isEmpty())
+				continue;
+
+			// Authored starts only appear if the exit itself is observable from this room.
+			final Room destination = room.getRoomInDir(direction);
+			final Exit exit = room.getExitInDir(direction);
+			if((destination == null) || (exit == null) || !flags.canBeSeenBy(exit, viewer)
+			|| (exit.viewableText(viewer, destination).length() == 0))
+				continue;
+
+			if(exits.length() == 0)
+				exits.append(CMLib.lang().L("\n\r^HKnown entrances^N\n\r"));
+			final StringJoiner labels = new StringJoiner(", ");
+			for(final GridCoordinate tile : starts)
+				labels.add(tile.label());
+			exits.append(CMLib.lang().L("@x1: @x2\n\r", CMLib.directions().getDirectionName(direction, directionType),
+				labels.toString()));
+		}
+		return exits.toString();
+	}
+
+	private static String render(final TacticalEncounterView view, final String entrances)
 	{
 		final Map<GridCoordinate, Character> markers = new HashMap<>();
 		final StringBuilder roster = new StringBuilder();
@@ -76,6 +122,8 @@ public final class TacticalEncounterText
 			.append("\n\r");
 
 		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers));
+		if(!entrances.isEmpty())
+			out.append(entrances).append("\n\r");
 		out.append(roster);
 
 		if(view.hasActiveTurn())

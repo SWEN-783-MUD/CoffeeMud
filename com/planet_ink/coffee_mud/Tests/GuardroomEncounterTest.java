@@ -207,7 +207,7 @@ public class GuardroomEncounterTest extends StdTest
 		final String map = alice.command("TACTICALMAP");
 		check(map.contains("Tactical map") && map.contains("A B C D E") && map.contains("You [A2]")
 			&& map.contains("Sight: Full Board") && map.contains("Guard [E2]") && map.contains("Your turn")
-			&& map.contains("Actions: 3"),
+			&& map.contains("Actions: 3") && map.contains("West: A2") && map.contains("South: C4"),
 			"The starting map should show the opener, guard, and action pool: " + map);
 
 		final Session session = alice.getMob().session();
@@ -215,6 +215,7 @@ public class GuardroomEncounterTest extends StdTest
 		check(CMLib.protocol().processGmcp(session, "tactical.snapshot", Collections.emptyMap(), Collections.emptyMap()) == null,
 			"A tactical snapshot should require the package subscription");
 		checkBrowserMap(alice, map);
+		checkCombatEntrances(alice);
 		checkSightModes(encounter, alice);
 
 		final String otherView = bob.command("TACTICALMAP");
@@ -256,6 +257,26 @@ public class GuardroomEncounterTest extends StdTest
 		checkBrowserMap(bob, bob.command("TACTICALMAP"));
 		check(encounter.meleeTerrain(leader, encounter.getParticipants().get(2)).orElse(null) == TacticalMelee.Result.CLEAR,
 			"Terrain results should use the new position even when the target is outside ordinary melee reach");
+	}
+
+	private static void checkCombatEntrances(final TestPlayer viewer)
+	{
+		final Exit south = viewer.getMob().location().getExitInDir(Directions.SOUTH);
+		final int originalDisposition = south.basePhyStats().disposition();
+		south.basePhyStats().setDisposition(originalDisposition | PhyStats.IS_HIDDEN);
+		south.recoverPhyStats();
+		try
+		{
+			final String map = viewer.command("TACTICALMAP");
+			check(map.contains("West: A2") && !map.contains("South:"),
+				"A concealed entrance should be excluded from the combat map");
+			checkBrowserMap(viewer, map);
+		}
+		finally
+		{
+			south.basePhyStats().setDisposition(originalDisposition);
+			south.recoverPhyStats();
+		}
 	}
 
 	private static void checkSightModes(final GeneralEncounter encounter, final TestPlayer alice)
@@ -443,8 +464,9 @@ public class GuardroomEncounterTest extends StdTest
 			check(survey.contains("East: G4") && !survey.contains("West:") && !survey.contains("South:"),
 				"The default survey should list only entrance areas with visible exits");
 
-			check(explorer.command("KILL", "Guard").contains("Tactical map"),
-				"A room using the default layout should open a playable tactical encounter");
+			final String opening = explorer.command("KILL", "Guard");
+			check(opening.contains("Tactical map") && opening.contains("East: G4"),
+				"A default layout should show its visible entrance when combat opens");
 			final EncounterManager manager = westHall.getEncounterManager();
 			final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
 			check(encounter.tacticalLayout().orElse(null) == fallback.layout(), "Survey and combat must share the default grid");

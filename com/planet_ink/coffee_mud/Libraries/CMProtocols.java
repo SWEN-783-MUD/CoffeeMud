@@ -1,6 +1,5 @@
 package com.planet_ink.coffee_mud.Libraries;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
-import com.planet_ink.coffee_mud.Combat.TacticalEncounterView;
 import com.planet_ink.coffee_mud.core.exceptions.BadEmailAddressException;
 import com.planet_ink.coffee_mud.core.interfaces.*;
 import com.planet_ink.coffee_web.util.CWThread;
@@ -2090,12 +2089,12 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 			return null;
 
 		final MOB viewer = session.mob();
-		final TacticalEncounterView view = ((viewer != null) && (viewer.session() == session))
-			? TacticalEncounterText.viewFor(viewer, null).orElse(null) : null;
+		final String view = ((viewer != null) && (viewer.session() == session))
+			? TacticalEncounterText.textFor(viewer, null).orElse(null) : null;
 		if(view == null)
 			return "tactical.snapshot {\"active\":false}";
 
-		final String text = CMStrings.removeColors(TacticalEncounterText.render(view)).replace("\n\r", "\n");
+		final String text = CMStrings.removeColors(view).replace("\n\r", "\n");
 		final StringBuilder packet = new StringBuilder("tactical.snapshot {\"active\":true,\"text\":\"");
 
 		// GMCP uses an ASCII wire format. Escape UTF-16 code units without losing player text.

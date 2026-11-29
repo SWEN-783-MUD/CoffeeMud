@@ -181,8 +181,9 @@ arrivals, NPC starts and participant positions stay out of the survey. Use
 `LOOK` for visible creatures and other ordinary room details.
 
 Survey costs no actions and leaves the player in ordinary room exploration.
-The guardroom's tactical map becomes available to enrolled players when the
-encounter opens.
+The tactical map becomes available to enrolled players when the encounter
+opens. Its entrance list uses the same visibility checks and starting areas
+as the survey.
 
 ## Play the first movement turn
 

@@ -3,7 +3,6 @@ package com.planet_ink.coffee_mud.Commands;
 import java.util.List;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
-import com.planet_ink.coffee_mud.Combat.TacticalEncounterView;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 
@@ -50,10 +49,10 @@ public class TacticalMap extends StdCommand
 
 	private static boolean show(final MOB viewer, final SightMode selected)
 	{
-		final TacticalEncounterView view = TacticalEncounterText.viewFor(viewer, selected).orElse(null);
+		final String view = TacticalEncounterText.textFor(viewer, selected).orElse(null);
 		if(view == null)
 			return false;
-		viewer.tell(TacticalEncounterText.render(view));
+		viewer.tell(view);
 		return true;
 	}
 
