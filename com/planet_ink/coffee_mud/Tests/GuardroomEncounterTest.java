@@ -1,0 +1,416 @@
+package com.planet_ink.coffee_mud.Tests;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import com.planet_ink.coffee_mud.Areas.interfaces.Area;
+import com.planet_ink.coffee_mud.Combat.EncounterManager;
+import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
+import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
+import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
+import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
+import com.planet_ink.coffee_mud.Common.interfaces.Session;
+import com.planet_ink.coffee_mud.Locales.interfaces.Room;
+import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
+import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
+import com.planet_ink.coffee_mud.core.CMClass;
+import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.CMStrings;
+import com.planet_ink.coffee_mud.core.Directions;
+import com.planet_ink.coffee_mud.core.MiniJSON;
+import com.planet_ink.coffee_mud.core.party.ExplorationContext;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.GridEdge;
+import com.planet_ink.coffee_mud.core.tactical.GridTerrain;
+import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
+import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
+
+/** Opens encounters on an authored guardroom through CoffeeMud travel and KILL. */
+public class GuardroomEncounterTest extends StdTest
+{
+	private static final String AREA_PROPERTY = "coffeemud.encounterArea";
+	private static final String GUARDROOM_PROPERTY = "coffeemud.tacticalGuardroomId";
+
+	/** {@inheritDoc} */
+	@Override
+	public String ID()
+	{
+		return "GuardroomEncounterTest";
+	}
+
+	/** {@inheritDoc} */
+	@Override
+	public String[] getTestGroups()
+	{
+		return new String[] {"all", "tactical"};
+	}
+
+	/** {@inheritDoc} */
+	@Override
+	public String doTest(final MOB mob, final int metaFlags, final String what, final List<String> commands)
+	{
+		final String suffix = UUID.randomUUID().toString().substring(0, 8);
+		final Area area = CMClass.getAreaType("StdArea");
+		area.setName("Tactics" + suffix);
+		final Room westHall = room(area, "West Hall");
+		final Room southHall = room(area, "South Hall");
+		final Room guardroom = room(area, "Guardroom");
+		final MOB guard = CMClass.getMOB("StdMOB");
+		final String oldArea = System.setProperty(AREA_PROPERTY, area.Name());
+		final String oldGuardroom = System.setProperty(GUARDROOM_PROPERTY, guardroom.roomID());
+		try
+		{
+			checkInvalidLayouts();
+			connect(westHall, Directions.EAST, guardroom, Directions.WEST);
+			connect(southHall, Directions.NORTH, guardroom, Directions.SOUTH);
+			guard.setName("Guard");
+			guardroom.bringMobHere(guard, false);
+			check(!CMLib.tacticalRooms().layoutFor(westHall).isPresent(), "Only the configured room gets a layout");
+
+			final EncounterManager manager = guardroom.getEncounterManager();
+			try(TestPlayer alice = new TestPlayer("Alice" + suffix, westHall);
+				TestPlayer bob = new TestPlayer("Bob" + suffix, westHall))
+			{
+				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard);
+				checkManualOpening(manager, alice, bob, guard, southHall, layout);
+				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
+			}
+			return null;
+		}
+		catch(final AssertionError | Exception error)
+		{
+			return error.toString();
+		}
+		finally
+		{
+			restoreProperty(AREA_PROPERTY, oldArea);
+			restoreProperty(GUARDROOM_PROPERTY, oldGuardroom);
+			guard.destroy();
+			guardroom.destroy();
+			westHall.destroy();
+			southHall.destroy();
+			area.destroy();
+		}
+	}
+
+	private static TacticalLayout checkPartyArrival(final EncounterManager manager, final TestPlayer alice,
+													final TestPlayer bob, final MOB guard)
+	{
+		check(alice.command("PARTY", "CREATE").contains("You created a party"), "Alice should create a party");
+		follow(alice, bob);
+		manager.setEntryTrigger(batch -> guard);
+		alice.command("EAST");
+
+		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
+		check(encounter != null && encounter.getParticipants().size() == 3, "The west arrival should open with two players and the guard");
+		checkPlacement(encounter, 0, alice.getMob(), Directions.WEST, "A2");
+		checkPlacement(encounter, 1, bob.getMob(), Directions.WEST, "A3");
+		checkPlacement(encounter, 2, guard, ExplorationContext.UNKNOWN_ENTRY, "E2");
+
+		final TacticalLayout layout = encounter.tacticalLayout().orElseThrow(AssertionError::new);
+		check(layout.terrainAt(GridCoordinate.parse("C2")).orElse(null) == GridTerrain.SOLID_OBSTACLE
+			&& layout.hasWall(GridEdge.between(GridCoordinate.parse("B1"), GridCoordinate.parse("C1"))),
+			"The live encounter should use the authored guardroom terrain and wall");
+
+		checkMovementTurn(encounter, alice, bob);
+		finish(manager, encounter);
+		check(Boolean.FALSE.equals(browserSnapshot(alice).get("active")), "The closed encounter should clear the browser view");
+		manager.setEntryTrigger(null);
+		return layout;
+	}
+
+	private static void checkMovementTurn(final GeneralEncounter encounter, final TestPlayer alice, final TestPlayer bob)
+	{
+		final EncounterParticipant leader = encounter.getParticipants().get(0);
+		final EncounterParticipant ally = encounter.getParticipants().get(1);
+		check(encounter.getState() == GeneralEncounter.State.ACTIVE && encounter.getCurrentParticipant() == leader,
+			"The configured guardroom should start the opener's movement turn");
+		final String map = alice.command("TACTICALMAP");
+		check(map.contains("Tactical map") && map.contains("A B C D E") && map.contains("You [A2]")
+			&& map.contains("Sight: Full Board") && map.contains("Guard [E2]") && map.contains("Your turn")
+			&& map.contains("Actions: 3"),
+			"The starting map should show the opener, guard, and action pool: " + map);
+
+		final Session session = alice.getMob().session();
+		session.setClientTelnetMode(Session.TELNET_GMCP, true);
+		check(CMLib.protocol().processGmcp(session, "tactical.snapshot", Collections.emptyMap(), Collections.emptyMap()) == null,
+			"A tactical snapshot should require the package subscription");
+		checkBrowserMap(alice, map);
+		checkSightModes(encounter, alice);
+
+		final String otherView = bob.command("TACTICALMAP");
+		check(otherView.contains("You [A3]") && otherView.contains("Sight: Full Board") && otherView.contains("Guard [E2]")
+			&& otherView.contains("Turn: " + alice.getMob().name(bob.getMob())),
+			"The ally should see their own position and who is taking the turn: " + otherView);
+		checkBrowserMap(bob, otherView);
+
+		check(bob.command("STRIDE", "A4").contains("Wait for your turn")
+			&& ally.getActionsRemaining() == 0 && encounter.positionOf(ally).get().equals(GridCoordinate.parse("A3")),
+			"An off-turn request should preserve the ally's state");
+		check(alice.command("STRIDE", "E1").contains("in one Stride"),
+			"A destination beyond Speed should be rejected without a partial move");
+		checkResources(encounter, leader, "A2", 3, 0);
+
+		final String first = alice.command("STRIDE", "B1");
+		check(first.contains("Stride to B1 (5 ft)") && first.contains("1  . @|. . .")
+			&& first.contains("You [B1]") && first.contains("Actions: 2"),
+			"First Stride should spend one action and redraw the moved marker: " + first);
+		checkResources(encounter, leader, "B1", 2, 1);
+
+		check(alice.command("STRIDE", "C2").contains("can't stand on C2"), "The pillar must block a destination");
+		check(alice.command("STRIDE", "A3").contains("already on A3"), "The ally's tile must block a destination");
+		checkResources(encounter, leader, "B1", 2, 1);
+
+		check(alice.command("STRIDE", "A2").contains("Stride to A2 (10 ft)"),
+			"The next diagonal must cost ten feet after one earlier diagonal");
+		checkResources(encounter, leader, "A2", 1, 2);
+
+		final String throughAlly = alice.command("STRIDE", "A4");
+		check(throughAlly.contains("Stride to A4 (10 ft)") && throughAlly.contains("You [A4]")
+			&& throughAlly.contains("Sight: Limited") && throughAlly.contains("2  . . # . 3") && throughAlly.contains("Guard [E2]")
+			&& throughAlly.contains("Turn: " + bob.getMob().name(alice.getMob())),
+			"The third Stride should reveal the guard, cross the ally, and hand off the turn: " + throughAlly);
+		checkResources(encounter, leader, "A4", 0, 2);
+		checkResources(encounter, ally, "A3", 3, 0);
+
+		checkBrowserMap(alice, alice.command("TACTICALMAP"));
+		checkBrowserMap(bob, bob.command("TACTICALMAP"));
+		check(encounter.meleeTerrain(leader, encounter.getParticipants().get(2)).orElse(null) == TacticalMelee.Result.CLEAR,
+			"Terrain results should use the new position even when the target is outside ordinary melee reach");
+	}
+
+	private static void checkSightModes(final GeneralEncounter encounter, final TestPlayer alice)
+	{
+		final EncounterParticipant mover = encounter.getParticipants().get(0);
+		final EncounterParticipant guard = encounter.getParticipants().get(2);
+		final MOB guardMob = guard.getMob();
+		final String limited = alice.command("TACTICALMAP", "LIMITED");
+		check(limited.contains("Sight: Limited") && limited.contains("2  @ . # . .") && !limited.contains("Guard")
+			&& limited.contains("You [A2]") && limited.contains("Actions: 3"),
+			"Limited sight should hide the screened guard from the grid and legend: " + limited);
+		checkBrowserMap(alice, limited);
+		check(encounter.meleeTerrain(mover, guard).orElse(null) == TacticalMelee.Result.BLOCKED,
+			"The guard's melee path should be blocked in Limited");
+		final String full = alice.command("TACTICALMAP", "FULL");
+		check(full.contains("Sight: Full Board") && full.contains("2  @ . # . 3") && full.contains("Guard [E2]"),
+			"Full Board should restore the same guard marker and legend entry: " + full);
+		checkBrowserMap(alice, full);
+		check(encounter.meleeTerrain(mover, guard).orElse(null) == TacticalMelee.Result.BLOCKED,
+			"Showing the guard on Full Board should leave the melee path blocked");
+
+		final int disposition = guardMob.basePhyStats().disposition();
+		guardMob.basePhyStats().setDisposition(disposition | PhyStats.IS_INVISIBLE);
+		guardMob.recoverPhyStats();
+		try
+		{
+			check(!alice.command("TACTICALMAP").contains("Guard"), "Full Board must honor existing visibility permissions");
+			check(!alice.command("TACTICALMAP", "LIMITED").contains("Guard"), "Limited must honor existing visibility permissions");
+		}
+		finally
+		{
+			guardMob.basePhyStats().setDisposition(disposition);
+			guardMob.recoverPhyStats();
+		}
+		checkResources(encounter, mover, "A2", 3, 0);
+		checkResources(encounter, guard, "E2", 0, 0);
+	}
+
+	private static void checkBrowserMap(final TestPlayer viewer, final String expectedMap)
+	{
+		final MiniJSON.JSONObject browser = browserSnapshot(viewer);
+		final String plain = CMStrings.removeColors(expectedMap).replace("\n\r", "\n").replace("\r\n", "\n").trim();
+		check(Boolean.TRUE.equals(browser.get("active")) && plain.equals(browser.get("text")),
+			"The browser snapshot must match the viewer's text map: " + browser);
+	}
+
+	private static MiniJSON.JSONObject browserSnapshot(final TestPlayer viewer)
+	{
+		final Session session = viewer.getMob().session();
+		session.setClientTelnetMode(Session.TELNET_GMCP, true);
+		final Map<String, Double> packages = Collections.singletonMap("tactical", Double.valueOf(1));
+		final byte[] response = CMLib.protocol().processGmcp(session, "tactical.snapshot", packages, Collections.emptyMap());
+		check(response != null && response.length > 5 && response[0] == (byte)Session.TELNET_IAC
+			&& response[1] == (byte)Session.TELNET_SB && response[2] == (byte)Session.TELNET_GMCP
+			&& response[response.length - 1] == (byte)Session.TELNET_SE,
+			"A subscribed viewer should receive a framed GMCP response");
+		final String packet = new String(response, 3, response.length - 5, StandardCharsets.US_ASCII);
+		final String prefix = "tactical.snapshot ";
+		check(packet.startsWith(prefix), "Expected a tactical snapshot package");
+		try
+		{
+			return new MiniJSON().parseObject(packet.substring(prefix.length()));
+		}
+		catch(final MiniJSON.MJSONException error)
+		{
+			throw new AssertionError("Invalid tactical snapshot JSON", error);
+		}
+	}
+
+	private static void checkResources(final GeneralEncounter encounter, final EncounterParticipant participant,
+									   final String tile, final int actions, final int diagonals)
+	{
+		check(GridCoordinate.parse(tile).equals(encounter.positionOf(participant).orElse(null))
+			&& participant.getActionsRemaining() == actions && participant.getDiagonalCount() == diagonals,
+			"Expected " + tile + ", " + actions + " actions, and " + diagonals + " diagonals");
+	}
+
+	private static void checkManualOpening(final EncounterManager manager, final TestPlayer alice,
+										   final TestPlayer bob, final MOB guard, final Room southHall,
+										   final TacticalLayout layout)
+	{
+		southHall.bringMobHere(bob.getMob(), false);
+		southHall.bringMobHere(alice.getMob(), false);
+		alice.command("NORTH");
+
+		// A teammate who is already here keeps their place in the merged opening roster.
+		manager.getRoom().bringMobHere(bob.getMob(), false);
+		final int originalDisposition = bob.getMob().basePhyStats().disposition();
+		bob.getMob().basePhyStats().setDisposition(originalDisposition | PhyStats.IS_SLEEPING);
+		bob.getMob().recoverPhyStats();
+		try
+		{
+			final int guardHP = guard.curState().getHitPoints();
+			check(alice.command("KILL", "Guard").contains("Tactical map"), "The manual opening should display the tactical map");
+
+			final GeneralEncounter south = (GeneralEncounter)manager.getEncounter();
+			checkPlacement(south, 0, alice.getMob(), Directions.SOUTH, "C4");
+			check(south.getParticipants().size() == 3 && south.getParticipants().get(1).getMob() == bob.getMob()
+				&& south.positionOf(south.getParticipants().get(1)).isPresent(),
+				"The sleeping party member should be enrolled and placed");
+			checkPlacement(south, 2, guard, ExplorationContext.UNKNOWN_ENTRY, "E2");
+			check(south.getCurrentParticipant() == south.getParticipants().get(0)
+				&& south.getCurrentParticipant().getActionsRemaining() == 3 && guard.curState().getHitPoints() == guardHP
+				&& !guard.isInCombat() && !alice.getMob().isInCombat(),
+				"The tactical opening should grant the opener's turn without resolving a native attack");
+			check(south.tacticalLayout().orElse(null) == layout, "New encounters may reuse the immutable layout");
+			finish(manager, south);
+		}
+		finally
+		{
+			bob.getMob().basePhyStats().setDisposition(originalDisposition);
+			bob.getMob().recoverPhyStats();
+			southHall.bringMobHere(bob.getMob(), false);
+		}
+
+		southHall.bringMobHere(alice.getMob(), false);
+		manager.getRoom().bringMobHere(alice.getMob(), false);
+		check(alice.command("KILL", "Guard").contains("Tactical map"), "Manual opening should also allow an unknown entry");
+
+		final GeneralEncounter unknown = (GeneralEncounter)manager.getEncounter();
+		checkPlacement(unknown, 0, alice.getMob(), ExplorationContext.UNKNOWN_ENTRY, "B2");
+		check(unknown.endTurn(unknown.getCurrentParticipant()), "The opener should end the test turn");
+		final String hiddenTurn = alice.command("TACTICALMAP", "LIMITED");
+		check(hiddenTurn.contains("Turn: Unseen participant") && !hiddenTurn.contains("Guard"),
+			"The turn line must not name a guard screened from the viewer: " + hiddenTurn);
+		finish(manager, unknown);
+	}
+
+	private static void checkFullEntrance(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
+										  final Room westHall, final MOB guard, final String suffix)
+	{
+		westHall.bringMobHere(alice.getMob(), false);
+		westHall.bringMobHere(bob.getMob(), false);
+		alice.getMob().baseCharStats().setStat(CharStats.STAT_CHARISMA, 24);
+		alice.getMob().recoverCharStats();
+		bob.command("FOLLOW", alice.getMob().Name());
+		check(bob.getMob().amFollowing() == alice.getMob(), "Bob should rejoin the westbound group");
+		try(TestPlayer carol = new TestPlayer("Carol" + suffix, westHall);
+			TestPlayer dan = new TestPlayer("Dan" + suffix, westHall);
+			TestPlayer eve = new TestPlayer("Eve" + suffix, westHall))
+		{
+			follow(alice, carol);
+			follow(alice, dan);
+			follow(alice, eve);
+			manager.setEntryTrigger(batch -> guard);
+			alice.command("EAST");
+			for(final TestPlayer player : new TestPlayer[] {alice, bob, carol, dan, eve})
+				check(player.getMob().location() == manager.getRoom(), "An overfull entrance should preserve the completed travel");
+			check(manager.getEncounter() == null && !manager.restricts(alice.getMob()),
+				"An overfull entrance should publish no partial encounter");
+		}
+		finally
+		{
+			manager.setEntryTrigger(null);
+		}
+	}
+
+	private static void checkPlacement(final GeneralEncounter encounter, final int index, final MOB mob, final int entry,
+									   final String coordinate)
+	{
+		final EncounterParticipant participant = encounter.getParticipants().get(index);
+		final ExplorationContext approach = participant.getApproach();
+		check(participant.getMob() == mob && (approach == null ? ExplorationContext.UNKNOWN_ENTRY : approach.entrySide) == entry,
+			"The encounter should keep the participant's recorded approach");
+		check(GridCoordinate.parse(coordinate).equals(encounter.positionOf(participant).orElse(null)),
+			mob.Name() + " should start at " + coordinate);
+	}
+
+	private static void checkInvalidLayouts()
+	{
+		rejectLayout("terrain=../.\narrivals=A1\nnpcs=B1", "rows");
+		rejectLayout("terrain=.#\narrivals=A1\nnpcs=A1\nentry.west=B1", "B1");
+		rejectLayout("terrain=..\narrivals=A1\nnpcs=A1\nwalls=A1:C1", "edge");
+	}
+
+	private static void rejectLayout(final String source, final String errorText)
+	{
+		try
+		{
+			TacticalRoomLayout.parse(source);
+		}
+		catch(final IllegalArgumentException error)
+		{
+			check(error.getMessage().contains(errorText), "Unexpected layout error " + error.getMessage());
+			return;
+		}
+		throw new AssertionError("Invalid authored layout was accepted");
+	}
+
+	private static void follow(final TestPlayer leader, final TestPlayer member)
+	{
+		final String id = PartyInviteCommandTest.sentId(leader.command("PARTY", "INVITE", member.getMob().Name()));
+		check(member.command("PARTY", "ACCEPT", id).contains("You joined the party"), "The follower should join the party");
+		final String response = member.command("FOLLOW", leader.getMob().Name());
+		check(member.getMob().amFollowing() == leader.getMob(), member.getMob().Name() + " should follow the leader. " + response);
+	}
+
+	private static Room room(final Area area, final String name)
+	{
+		final Room room = CMClass.getLocale("StdRoom");
+		room.setArea(area);
+		room.setRoomID(area.Name() + "#" + name);
+		room.setDisplayText(name);
+		return room;
+	}
+
+	private static void connect(final Room hall, final int outward, final Room room, final int entry)
+	{
+		hall.setRawExit(outward, CMClass.getExit("Open"));
+		hall.rawDoors()[outward] = room;
+		room.setRawExit(entry, CMClass.getExit("Open"));
+		room.rawDoors()[entry] = hall;
+	}
+
+	private static void finish(final EncounterManager manager, final GeneralEncounter encounter)
+	{
+		check(manager.completeEncounter(encounter), "The active encounter should complete");
+	}
+
+	private static void restoreProperty(final String key, final String previous)
+	{
+		if(previous == null)
+			System.clearProperty(key);
+		else
+			System.setProperty(key, previous);
+	}
+
+	private static void check(final boolean condition, final String message)
+	{
+		if(!condition)
+			throw new AssertionError(message);
+	}
+}

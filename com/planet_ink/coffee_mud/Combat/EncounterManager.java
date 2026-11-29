@@ -7,22 +7,33 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import com.planet_ink.coffee_mud.Combat.GeneralEncounter.StrideResult;
 import com.planet_ink.coffee_mud.Common.interfaces.CMMsg;
 import com.planet_ink.coffee_mud.Libraries.interfaces.PartyLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMClass;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.Log;
+import com.planet_ink.coffee_mud.core.party.ExplorationContext;
+import com.planet_ink.coffee_mud.core.party.PartyStore.PartySnapshot;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Arrival;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
+import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /**
  * Manages the current combat encounter for a single room.
  */
 public class EncounterManager
 {
+	/** Preset Speed in feet for the tactical guardroom. */
+	static final int TACTICAL_SPEED_FEET = 25;
+
 	/** The room associated with this manager. */
 	private final Room room;
 
@@ -110,9 +121,7 @@ public class EncounterManager
 			participants.add(new EncounterParticipant(player,parties.explorationContext(player)));
 			addPresentPartyMembers(participants,player,parties,Collections.<MOB>emptySet());
 			participants.add(new EncounterParticipant(target));
-			encounter = new GeneralEncounter(participants);
-			stopNativeCombat(participants);
-			return true;
+			return registerPending(participants);
 		});
 	}
 
@@ -201,11 +210,116 @@ public class EncounterManager
 				}
 				addPresentPartyMembers(participants,opener,parties,rejectedArrivals);
 				participants.add(new EncounterParticipant(target));
-				encounter = new GeneralEncounter(participants);
-				stopNativeCombat(participants);
-				return true;
+				return registerPending(participants);
 			});
 		}
+	}
+
+	// Both opening paths use the merged roster. Failed placement leaves the room and native combat alone.
+	private boolean registerPending(final List<EncounterParticipant> participants)
+	{
+		final EncounterOccupancy<EncounterParticipant> occupancy;
+		try
+		{
+			final TacticalRoomLayout authored = CMLib.tacticalRooms().layoutFor(room).orElse(null);
+			occupancy = authored == null ? null : placeParticipants(participants, authored);
+		}
+		catch(final IllegalStateException error)
+		{
+			Log.errOut("EncounterManager", room.roomID() + ": " + error.getMessage());
+			return false;
+		}
+
+		final GeneralEncounter opened = new GeneralEncounter(participants, occupancy);
+		// The guardroom fixture finishes setup synchronously after placing the entire roster.
+		if(occupancy != null)
+			opened.activate();
+
+		encounter = opened;
+		stopNativeCombat(participants);
+		return true;
+	}
+
+	private EncounterOccupancy<EncounterParticipant> placeParticipants(final List<EncounterParticipant> participants,
+																	   final TacticalRoomLayout authored)
+	{
+		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
+		for(final EncounterParticipant participant : participants)
+		{
+			final ExplorationContext approach = participant.getApproach();
+			final int entry = (approach != null) && (approach.room == room)
+				? approach.entrySide : ExplorationContext.UNKNOWN_ENTRY;
+
+			boolean placed = false;
+			for(final GridCoordinate tile : authored.startsFor(entry, participant.getMob().isMonster()))
+			{
+				if(occupancy.place(participant, tile) == EncounterOccupancy.Placement.PLACED)
+				{
+					placed = true;
+					break;
+				}
+			}
+
+			if(!placed)
+				throw new IllegalStateException("No free tactical starting tile for " + participant.getMob().Name());
+		}
+
+		return occupancy;
+	}
+
+	/**
+	 * Resolves a Stride in this room using the current turn and live party roster.
+	 * @param actor the player requesting the move
+	 * @param destination the requested tile
+	 * @return the move outcome
+	 */
+	public synchronized StrideResult stride(final MOB actor, final GridCoordinate destination)
+	{
+		final PartyLibrary parties = CMLib.parties();
+		final AtomicReference<StrideResult> result = new AtomicReference<>();
+
+		parties.commitEncounterChange(() -> {
+			final StrideResult resolved = resolveStride(actor, destination, parties);
+			result.set(resolved);
+			return resolved.status() == StrideResult.Status.MOVED;
+		});
+		return result.get();
+	}
+
+	private StrideResult resolveStride(final MOB actor, final GridCoordinate destination, final PartyLibrary parties)
+	{
+		final Encounter current = encounter;
+		if(!(current instanceof GeneralEncounter) || (actor.location() != room) || !room.isInhabitant(actor))
+			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
+
+		final GeneralEncounter tactical = (GeneralEncounter)current;
+		if(!tactical.tacticalLayout().isPresent() || !restricts(actor))
+			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
+
+		final EncounterParticipant mover = tactical.getCurrentParticipant();
+		if((mover == null) || (mover.getMob() != actor))
+			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
+		if(!CMLib.flags().isAliveAwakeMobileUnbound(actor, true) || !CMLib.flags().isStanding(actor))
+			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
+
+		final PartySnapshot party = parties.findParty(actor);
+		final Set<EncounterParticipant> passable = new LinkedHashSet<>();
+		if(party != null)
+		{
+			for(final EncounterParticipant participant : tactical.getParticipants())
+			{
+				final MOB ally = participant.getMob();
+				if((participant == mover) || (ally.location() != room) || !CMLib.flags().isStanding(ally)
+				|| !CMLib.flags().isAliveAwakeMobileUnbound(ally, true))
+					continue;
+
+				final PartySnapshot allyParty = parties.findParty(ally);
+				if((allyParty != null) && (allyParty.getId() == party.getId()))
+					passable.add(participant);
+			}
+		}
+
+		return tactical.stride(mover, destination, TACTICAL_SPEED_FEET, passable);
 	}
 
 	/**

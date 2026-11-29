@@ -1,0 +1,269 @@
+# Epic 2 room geometry
+
+MUD-2.2.1 gives teammates a shared Java model for the tiles and walls inside
+one CoffeeMud room. The model lives in
+`com.planet_ink.coffee_mud.core.tactical`. It uses Java 8 language features
+and can be used without starting a CoffeeMud host.
+
+## Build and query a layout
+
+The builder starts with rectangular bounds and no tiles. Add terrain at each
+playable coordinate. An omitted coordinate is outside the playable shape even
+when it falls within the rectangle. An obstacle still occupies a tile.
+
+```java
+final GridCoordinate a1 = GridCoordinate.parse("A1");
+final GridCoordinate b1 = GridCoordinate.parse("B1");
+final GridCoordinate a2 = GridCoordinate.parse("A2");
+final GridCoordinate b2 = GridCoordinate.parse("B2");
+
+final TacticalLayout layout = TacticalLayout.builder(2, 2)
+    .tile(a1, GridTerrain.FLOOR)
+    .tile(b1, GridTerrain.FLOOR)
+    .tile(a2, GridTerrain.SOLID_OBSTACLE)
+    .wall(GridEdge.between(a1, b1))
+    .build();
+```
+
+`layout.terrainAt(a2)` returns the solid obstacle. `layout.terrainAt(b2)`
+is empty. `layout.isWithinBounds(b2)` is true and `layout.contains(b2)` is
+false, so callers can distinguish an omitted square from a coordinate outside
+the rectangle. `GridEdge.between(b1, a1)` queries the same wall as
+`GridEdge.between(a1, b1)`. Use `GridEdge.at(...)` for a perimeter wall.
+
+`GridCoordinate.parse` and `label()` round trip map and command coordinates.
+Arrays or algorithms may use the zero-based indices, increasing east and
+south. Every tile is five feet wide. The Java codec uses spreadsheet-style
+columns past Z so the coordinate type can handle larger fixtures. Maximum
+player-facing room dimensions remain a separate decision.
+
+`TacticalLayoutText.render(layout)` returns plain text rows with coordinates,
+terrain, and walls. An overload accepts a symbol function for custom terrain.
+`TacticalLayoutTest` has complete guardroom and irregular-room examples.
+
+## Check an ordinary step
+
+`TerrainMovement.checkStep(layout, from, to)` checks terrain for one step
+between neighboring coordinates. Both endpoints must be walkable. A straight
+step needs a clear shared edge. A diagonal also needs both side tiles and
+all four edges around the corner to be clear.
+
+```java
+final TerrainMovement.StepResult step = TerrainMovement.checkStep(layout, a1, b1);
+// step.status() is BLOCKED_WALL and step.blockingEdge() identifies the partition.
+```
+
+Use `isAllowed()` to filter steps and `status()` for the reason. A terrain or
+missing-square result identifies the tile. A wall result identifies the shared
+edge. Legality is symmetric. If several features block a step, the result
+identifies the first obstruction encountered by that check. Callers can use
+these results when building routes and localizing player feedback.
+
+## Check a proposed route
+
+`TerrainMovement.checkRoute(layout, tiles, diagonalsTaken)` accepts the start
+tile followed by at least one step. Pass the participant's current turn
+diagonal count. Each straight step costs five feet. Diagonals cost five feet
+after an even count and ten feet after an odd count. On open floor, the route
+`A3 → B2 → C2 → D1` costs 20 feet and adds two diagonals to a fresh turn.
+
+A clear route returns `distanceFeet()` and `diagonalsAfterRoute()`. A blocked
+route returns `failedStepNumber()` and the step's `failure()`, which gives
+the same detail as an individual step check. Step numbers start at 1 and
+match the destination's zero-based index in the tile list. A blocked result
+has no partial distance or updated count. The query can be used for previews.
+The encounter action owns updating positions, diagonal counts, and actions
+after checking occupancy and the character's movement allowance.
+
+## Track per-encounter positions
+
+Create one `EncounterOccupancy` per encounter and give it the encounter's
+immutable layout. Use each participant's stable key, such as the
+`EncounterParticipant` instance, so two characters with the same display
+name can still be tracked independently.
+
+```java
+final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(layout);
+final EncounterOccupancy.Placement result = occupancy.place(participant, a1);
+// If result is PLACED, positionOf(participant) returns a1 and occupantAt(a1) returns participant.
+```
+
+Placement requires an existing walkable tile with no occupant. Repeated
+placement of the same participant reports `ALREADY_PLACED` and preserves
+their original position. Missing squares, blocked terrain, and occupied
+tiles have distinct results. Encounter setup selects the starting tiles.
+
+## Preview a Stride
+
+`StridePreview.checkRoute(occupancy, mover, steps, diagonalsTaken, passableOccupants)`
+checks a caller-supplied route from the mover's current tile. Include the
+first step through the destination in `steps`. The preview reads one
+snapshot of positions. Supply the participant keys the mover can pass
+under the encounter's rules, such as standing allies and party members
+whose tiles remain occupied while unconscious. An occupied final tile
+is legal only if the mover already occupies it.
+
+Both sides and all terrain edges around a diagonal must be clear. One
+side must also permit passage past creatures. A successful preview
+returns the total feet and the resulting diagonal count. A rejection
+reports the failing step and the terrain or participant tiles that
+blocked it. The encounter action rechecks the route against current
+positions and applies Speed and action limits before moving anyone.
+
+## Component responsibilities
+
+| Consumer | Uses | Owns |
+| --- | --- | --- |
+| Encounter setup | Authored layout and CoffeeMud arrival context | Who joins and where they start |
+| Movement, sight, and Strike | Shared coordinates, terrain, and edges | The rules and results of each query or action |
+| Map and authoring preview | Read-only layout queries and shared coordinate labels | The display and permitted information |
+| Room authoring | Builder validation and terrain definitions | Saving and editing layouts |
+
+A layout snapshot is immutable. Encounter occupancy belongs to each
+encounter, so callers can share a layout even as participants move or when
+authors build a replacement. Terrain definitions expose separate movement,
+sight, and melee flags. A later caller can introduce a terrain definition
+without modifying the layout or rendering algorithm.
+
+## Load the live guardroom
+
+`CMLib.tacticalRooms()` resolves the authored guardroom layout for a
+CoffeeMud room. The library loads `resources/tactical/guardroom.properties`
+when the host starts. To use it in a world, set the following JVM properties
+to the actual encounter area name and guardroom ID.
+
+```text
+-Dcoffeemud.encounterArea=Training
+-Dcoffeemud.tacticalGuardroomId=Training#12
+```
+
+The supplied layout assumes west and south approaches. Its `entry.west`
+and `entry.south` lists use the direction back from the guardroom into
+the hall. The first four west arrivals use A2, A3, A1, and A4 in order.
+South arrivals start at C4. The `arrivals` list covers missing or
+unmapped entry directions, and `npcs` gives the guard its own starting
+area. Within the selected list, setup uses the first free tile for each
+participant in encounter order. It refuses to open when a list runs out.
+
+Both manual opening and the existing party-entry handoff use these same
+rules. In the configured guardroom, setup places the whole roster before
+opening round one in roster order. The opener takes the first turn.
+A room with no assignment can still open a pending encounter without a
+tactical layout. A configured room with a missing or invalid resource
+cannot open an encounter. Fix the resource and restart the host.
+
+The resource describes north-to-south terrain rows separated by slashes.
+Use `.` for floor, `T` for a low obstacle, `#` for a solid obstacle,
+and `_` for an omitted square. Each comma-separated `walls` entry names
+a pair of adjacent coordinates. Starting lists are space-separated and
+must reference walkable tiles. The first library associates this one
+resource with one room ID.
+
+## Play the first movement turn
+
+In the configured guardroom, use `KILL <guard name>` to open the encounter
+and display its map. The existing party-entry trigger can also start it.
+Use `TACTICALMAP` at any time during the encounter to refresh the board.
+
+Use `STRIDE <coordinate>` on the active turn. This guardroom uses a preset
+Speed of 25 feet. The command finds a lowest-cost route, rechecks it against
+the live board, spends one encounter action, and redraws the map. It can
+cross standing party members and must finish on a free tile. A rejected
+move leaves positions, actions, and diagonal usage intact.
+
+This uses the merged Epic 3 initiation and turn-management rules. A living
+'teammate who is already in the room can be enrolled and placed even if they
+are asleep or immobilized.
+The room manager retains lifecycle ownership. Stride is the first
+player action wired into that turn state. Initiative rolling, NPC turns,
+and a full combat loop are outside the guardroom checkpoint.
+
+## Compare sight modes
+
+The guardroom starts each viewer in Full Board for this playtest.
+`TACTICALMAP LIMITED` applies terrain sight from that viewer's tile.
+`TACTICALMAP FULL` shows eligible participants regardless of terrain
+sight. The selection lasts for the viewer's current encounter and costs
+no actions. Both modes show the authored terrain and apply CoffeeMud's
+existing visibility rules. Epic 3 detection and awareness remain separate.
+
+Enter from the west and open the encounter at A2. The guard at E2 appears
+in Full Board and is obscured by the pillar at C2 in Limited. In Limited,
+`STRIDE A4` provides a viewing angle around the pillar, and the guard
+reappears in the map and legend after the move.
+
+`GeneralEncounter.tacticalView` supplies one filtered snapshot for the map,
+legend, and turn label. The server omits unseen participant details from
+that snapshot. Both modes keep the terrain in view. A turn belonging to
+an unseen participant is labeled without a name.
+
+`TacticalSight` checks open tile interiors against closed opaque tiles
+and wall segments. The event search uses exact integer arithmetic for
+the rational lines between terrain corners. It accepts any viewing angle
+with positive clearance, including openings narrower than the points
+sampled in the earlier demo. An omitted square is outside the playable
+layout and carries no authored sight blocker of its own. Sight paths,
+attack paths, and cover are separate rules.
+
+## Check melee terrain for Strike
+
+Call `GeneralEncounter.meleeTerrain(attacker, defender)` to evaluate the
+participants' current tiles. For grid fixtures, use
+`new TacticalMelee(layout).evaluate(attackerTile, defenderTile)`.
+The query uses solid wall edges and the tiles' melee-blocking flags.
+
+| Terrain result | Open attack path | Defender's terrain cover bonus |
+| --- | --- | --- |
+| `BLOCKED` | No | 0 |
+| `CLEAR` | Yes, including the center-to-center segment | 0 |
+| `PARTIAL_COVER` | Yes, through an off-center opening | +2 AC |
+
+A center line that merely touches a wall endpoint or pillar corner still
+counts as obstructed. A zero-width gap offers no open attack path.
+The result stays the same in both sight modes. Low obstacles and ordinary
+creatures are outside this terrain cover rule. Epic 3 checks target
+eligibility and weapon reach, rejects blocked paths before rolling, and
+applies the cover bonus to the defender's AC during Strike resolution.
+
+## Play in Siplet
+
+Open CoffeeMud's Siplet web client and connect normally. The current
+encounter opens a tactical panel beside the feed on a wide viewport and
+above it on a narrow one. Use the usual command input for `TACTICALMAP`,
+sight mode changes, and `STRIDE`. The panel closes when the character
+leaves the encounter or the connection closes.
+
+Siplet advertises `Tactical 1` during GMCP negotiation. The server sends
+`Tactical.Snapshot` with `active: true` and the viewer's map in `text`,
+or `active: false` to clear the panel. Updates go out on the session
+heartbeat when that viewer's snapshot changes. Each connection starts
+with its own snapshot. The panel and `TACTICALMAP` use the same server
+view and formatter, so other clients can continue using the text command.
+
+## Verify
+
+From the checkout root, run the CoffeeMud test group with JDK 17 and Python.
+
+```powershell
+python tests/run_tests.py --group tactical --skip-standalone
+```
+
+This checks the authored map, command-label round trip, shared walls from both
+sides, missing squares, custom terrain, snapshot independence, and validation.
+It also checks straight steps, clear diagonals, blocked side tiles, all four
+wall positions at a corner, missing squares, and legality in both directions.
+Route tests verify diagonal costs across Strides and rejection of blocked or
+discontinuous routes without partial movement costs.
+Occupancy tests verify independent encounters on shared terrain and that
+rejected placements preserve the existing positions. Stride preview tests
+cover ally passage, occupied destinations, diagonal clearance, and previews
+before and after an occupancy change. The guardroom test verifies party
+entry, manual opening, and over-capacity placement. It also uses the
+registered commands to play a turn, reject illegal moves, and hand the
+turn to the next participant. It checks both views before and after movement.
+The same guardroom test checks that subscribed GMCP clients receive the
+viewer-specific text and a clear message at encounter end.
+The geometry tests cover the agreed pillar, wall, and narrow-opening cases
+in both directions, along with open, covered, and blocked melee paths.
+Run `python tests/run_tests.py --group encounter`
+to exercise the integrated lifecycle and turn-resource tests.

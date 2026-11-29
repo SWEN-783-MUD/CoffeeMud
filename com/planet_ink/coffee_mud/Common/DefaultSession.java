@@ -77,6 +77,7 @@ public class DefaultSession implements Session
 	protected final Map<Object, Object> msdpReportables = new TreeMap<Object,Object>();
 	protected final Map<String, Double> gmcpSupports	= new TreeMap<String,Double>();
 	protected final Map<String, Long> 	gmcpPings		= new TreeMap<String,Long>();
+	private byte[] lastTacticalSnapshot;
 
 	protected final Map<String,String>	strCache		= new TreeMap<String,String>();
 	protected final String[]			mcpKey			= new String[1];
@@ -3184,6 +3185,29 @@ public class DefaultSession implements Session
 		}
 	}
 
+	private void sendTacticalSnapshot()
+	{
+		if(!isInlineAllowed(InProto.GMCP, "tactical.snapshot", 1))
+		{
+			lastTacticalSnapshot = null;
+			return;
+		}
+
+		final byte[] snapshot = CMLib.protocol().processGmcp(this, "tactical.snapshot", gmcpSupports, msdpReportables);
+		if((snapshot == null) || Arrays.equals(snapshot, lastTacticalSnapshot))
+			return;
+
+		try
+		{
+			rawBytesOut(rawout, snapshot);
+			lastTacticalSnapshot = snapshot;
+		}
+		catch(final IOException e)
+		{
+			killFlag = true;
+		}
+	}
+
 	@Override
 	public void run()
 	{
@@ -3198,14 +3222,14 @@ public class DefaultSession implements Session
 		}
 
 		activeMillis=System.currentTimeMillis();
-		if((activeMillis>=nextMsdpPing)&&(connectionComplete))
-		{
-			nextMsdpPing=activeMillis+MSDPPINGINTERVAL;
-			doProtocolPings();
-		}
-
 		try
 		{
+			if((activeMillis>=nextMsdpPing)&&(connectionComplete))
+			{
+				nextMsdpPing=activeMillis+MSDPPINGINTERVAL;
+				doProtocolPings();
+				sendTacticalSnapshot();
+			}
 			final InputCallback callBack=this.inputCallback;
 			if(killFlag)
 			{

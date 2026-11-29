@@ -2,8 +2,25 @@ package com.planet_ink.coffee_mud.Combat;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
+import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
+import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.GridTerrain;
+import com.planet_ink.coffee_mud.core.tactical.StridePathfinder;
+import com.planet_ink.coffee_mud.core.tactical.StridePreview;
+import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
+import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
+import com.planet_ink.coffee_mud.core.tactical.TacticalSight;
 
 /**
  * An unstructured combat encounter initialized with its starting participants.
@@ -27,10 +44,60 @@ public class GeneralEncounter implements Encounter
 	}
 
 	private final List<EncounterParticipant> participants;
+	private final EncounterOccupancy<EncounterParticipant> occupancy;
+	private final TacticalSight sight;
+	private final TacticalMelee melee;
+	private final Map<EncounterParticipant, SightMode> sightModes = new HashMap<>();
 	/** Phase reads must be safe while the party library holds its character lock. */
 	private volatile State state=State.PENDING;
 	private int round=0;
 	private int currentParticipantIndex=-1;
+
+	/** The result of resolving one Stride action. */
+	public static final class StrideResult
+	{
+		/** Why the move did or did not take place. */
+		public enum Status
+		{
+			/** The participant moved and spent one action. */
+			MOVED,
+			/** The character is outside a tactical encounter. */
+			NO_ENCOUNTER,
+			/** The participant has no active turn in this encounter. */
+			NOT_YOUR_TURN,
+			/** The character cannot move. */
+			CANNOT_MOVE,
+			/** The requested tile is already the participant's position. */
+			ALREADY_THERE,
+			/** The destination is missing or blocks movement. */
+			INVALID_DESTINATION,
+			/** Another participant occupies the requested tile. */
+			OCCUPIED_DESTINATION,
+			/** The destination cannot be reached within the movement allowance. */
+			UNREACHABLE
+		}
+
+		private final Status status;
+		private final int feet;
+
+		StrideResult(final Status status, final int feet)
+		{
+			this.status = status;
+			this.feet = feet;
+		}
+
+		/** @return the outcome of the action */
+		public Status status()
+		{
+			return status;
+		}
+
+		/** @return the distance covered in feet, or zero on rejection */
+		public int distanceFeet()
+		{
+			return feet;
+		}
+	}
 
 	/**
 	 * Creates a pending encounter with a snapshot of the initial participants.
@@ -40,10 +107,138 @@ public class GeneralEncounter implements Encounter
 	 */
 	public GeneralEncounter(final List<EncounterParticipant> initialParticipants)
 	{
+		this(initialParticipants, null);
+	}
+
+	GeneralEncounter(final List<EncounterParticipant> initialParticipants,
+					 final EncounterOccupancy<EncounterParticipant> occupancy)
+	{
 		final List<EncounterParticipant> copy=new ArrayList<EncounterParticipant>(initialParticipants);
 		for(final EncounterParticipant participant : copy)
 			Objects.requireNonNull(participant, "participant");
 		participants=Collections.unmodifiableList(copy);
+		this.occupancy=occupancy;
+		sight = occupancy == null ? null : new TacticalSight(occupancy.layout());
+		melee = occupancy == null ? null : new TacticalMelee(occupancy.layout());
+	}
+
+	/** @return the tactical layout, if configured for this encounter */
+	public Optional<TacticalLayout> tacticalLayout()
+	{
+		return occupancy == null ? Optional.empty() : Optional.of(occupancy.layout());
+	}
+
+	/**
+	 * Looks up a participant's placement in this encounter.
+	 * @param participant the encounter participant to query
+	 * @return the position, if the participant was placed on a tactical layout
+	 */
+	public Optional<GridCoordinate> positionOf(final EncounterParticipant participant)
+	{
+		Objects.requireNonNull(participant, "participant");
+		return occupancy == null ? Optional.empty() : occupancy.positionOf(participant);
+	}
+
+	/**
+	 * Evaluates melee terrain from the participants' current positions.
+	 * @param attacker the attacking participant
+	 * @param defender the defending participant
+	 * @return the terrain result, or empty if either participant lacks a tactical position
+	 */
+	public synchronized Optional<TacticalMelee.Result> meleeTerrain(final EncounterParticipant attacker,
+																	 final EncounterParticipant defender)
+	{
+		final GridCoordinate from = positionOf(attacker).orElse(null);
+		final GridCoordinate to = positionOf(defender).orElse(null);
+		return (from == null) || (to == null) ? Optional.empty() : Optional.of(melee.evaluate(from, to));
+	}
+
+	/**
+	 * Prepares a consistent view for an enrolled participant. The viewer's
+	 * selected sight mode is retained for this encounter. Both modes apply
+	 * CoffeeMud's existing participant visibility checks.
+	 * @param viewer the character requesting the view
+	 * @param selectedMode a new mode, or null to use the viewer's current mode
+	 * @return the permitted view, or empty if the viewer has no tactical position
+	 */
+	public synchronized Optional<TacticalEncounterView> tacticalView(final MOB viewer, final SightMode selectedMode)
+	{
+		if((occupancy == null) || (state == State.COMPLETED))
+			return Optional.empty();
+
+		final EncounterParticipant observer = participants.stream().filter(p -> p.getMob() == viewer)
+			.findFirst().orElse(null);
+		if(observer == null)
+			return Optional.empty();
+		final GridCoordinate origin = occupancy.positionOf(observer).orElse(null);
+		if(origin == null)
+			return Optional.empty();
+
+		if(selectedMode != null)
+			sightModes.put(observer, selectedMode);
+		final SightMode mode = sightModes.getOrDefault(observer, SightMode.FULL_BOARD);
+
+		final EncounterParticipant turn = getCurrentParticipant();
+		final List<Combatant> visible = new ArrayList<>();
+		Combatant visibleTurn = null;
+
+		// Count the original roster slots so a marker stays stable as visibility changes.
+		int index = 0;
+		for(final EncounterParticipant participant : participants)
+		{
+			index++;
+			final GridCoordinate tile = occupancy.positionOf(participant).orElse(null);
+			if(tile == null)
+				continue;
+
+			final MOB character = participant.getMob();
+			final boolean self = participant == observer;
+			if(!self && (!CMLib.flags().canBeSeenBy(character, viewer)
+			|| ((mode == SightMode.LIMITED) && !sight.canSee(origin, tile))))
+				continue;
+
+			final Combatant entry = new Combatant(self ? '@' : Character.forDigit(index, 36), character.name(viewer), tile);
+			visible.add(entry);
+			if(participant == turn)
+				visibleTurn = entry;
+		}
+
+		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
+			turn == observer ? observer.getActionsRemaining() : -1));
+	}
+
+	synchronized StrideResult stride(final EncounterParticipant mover, final GridCoordinate destination,
+									final int speedFeet, final Set<EncounterParticipant> passableOccupants)
+	{
+		if((mover != getCurrentParticipant()) || (mover.getActionsRemaining() == 0))
+			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
+
+		final GridCoordinate from = occupancy.positionOf(mover).orElse(null);
+		if(from == null)
+			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
+		if(from.equals(destination))
+			return new StrideResult(StrideResult.Status.ALREADY_THERE, 0);
+
+		final GridTerrain terrain = occupancy.layout().terrainAt(destination).orElse(null);
+		if((terrain == null) || terrain.blocksMovement())
+			return new StrideResult(StrideResult.Status.INVALID_DESTINATION, 0);
+		if(occupancy.occupantAt(destination).isPresent())
+			return new StrideResult(StrideResult.Status.OCCUPIED_DESTINATION, 0);
+
+		final int diagonals = mover.getDiagonalCount();
+		final List<GridCoordinate> steps = StridePathfinder.find(occupancy, mover, destination, diagonals, speedFeet,
+			passableOccupants);
+		if(steps.isEmpty())
+			return new StrideResult(StrideResult.Status.UNREACHABLE, 0);
+
+		final StridePreview.Result preview = StridePreview.checkRoute(occupancy, mover, steps, diagonals, passableOccupants);
+		if(!preview.isAllowed() || (preview.distanceFeet().getAsInt() > speedFeet)
+		|| !occupancy.relocate(mover, from, destination))
+			return new StrideResult(StrideResult.Status.UNREACHABLE, 0);
+
+		// The same encounter lock guards the turn, its resources, and relocation.
+		spendActions(mover, 1, false, preview.diagonalsAfterRoute().getAsInt() - diagonals);
+		return new StrideResult(StrideResult.Status.MOVED, preview.distanceFeet().getAsInt());
 	}
 
 	/**
@@ -122,6 +317,7 @@ public class GeneralEncounter implements Encounter
 		if((state!=State.ACTIVE)||(participant==null)||(participant!=getCurrentParticipant())
 		||(cost<=0)||(diagonalSteps<0)||(cost>participant.getActionsRemaining()))
 			return false;
+
 		participant.spendActions(cost,attack,diagonalSteps);
 		if(participant.getActionsRemaining()==0)
 			endTurn(participant);

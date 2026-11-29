@@ -1,0 +1,143 @@
+package com.planet_ink.coffee_mud.core.tactical;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+
+import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
+
+/** A plain text view of authored terrain, suitable for fixtures and map previews. */
+public final class TacticalLayoutText
+{
+	private TacticalLayoutText()
+	{
+	}
+
+	/**
+	 * Draws a north-up map with default symbols. Floor is a dot, a low obstacle
+	 * is a T, a solid obstacle is a #, and an unfamiliar terrain type is a ?.
+	 * @param layout the room layout to draw
+	 * @return read-only map lines without client-specific line terminators
+	 */
+	public static List<String> render(final TacticalLayout layout)
+	{
+		return renderWithMarkers(layout, Collections.emptyMap());
+	}
+
+	/**
+	 * Draws the default terrain map with single-character markers on authored tiles.
+	 * @param layout the room layout to draw
+	 * @param markers the visible markers keyed by their tiles
+	 * @return read-only map lines without client-specific line terminators
+	 */
+	public static List<String> renderWithMarkers(final TacticalLayout layout, final Map<GridCoordinate, Character> markers)
+	{
+		return render(layout, TacticalLayoutText::defaultSymbol, markers);
+	}
+
+	private static Character defaultSymbol(final GridTerrain terrain)
+	{
+		if(GridTerrain.FLOOR.id().equals(terrain.id()))
+			return Character.valueOf('.');
+		if(GridTerrain.LOW_OBSTACLE.id().equals(terrain.id()))
+			return Character.valueOf('T');
+		if(GridTerrain.SOLID_OBSTACLE.id().equals(terrain.id()))
+			return Character.valueOf('#');
+		return Character.valueOf('?');
+	}
+
+	/**
+	 * Draws a north-up map with symbols supplied by the caller. Missing squares
+	 * are blank and walls use horizontal and vertical edge marks.
+	 * @param layout the room layout to draw
+	 * @param symbol a function that returns one fixed-width display character for each terrain type
+	 * @return read-only map lines without client-specific line terminators
+	 */
+	public static List<String> render(final TacticalLayout layout, final Function<GridTerrain, Character> symbol)
+	{
+		return render(layout, symbol, Collections.emptyMap());
+	}
+
+	private static List<String> render(final TacticalLayout layout, final Function<GridTerrain, Character> symbol,
+									   final Map<GridCoordinate, Character> markers)
+	{
+		Objects.requireNonNull(layout, "layout");
+		Objects.requireNonNull(symbol, "symbol");
+		Objects.requireNonNull(markers, "markers");
+
+		final int cellWidth = GridCoordinate.columnLabel(layout.width() - 1).length();
+		final int rowWidth = Integer.toString(layout.height()).length();
+		final List<String> lines = new ArrayList<String>();
+
+		final StringBuilder header = new StringBuilder();
+		append(header, ' ', rowWidth + 2);
+		for(int column = 0; column < layout.width(); column++)
+		{
+			final String label = GridCoordinate.columnLabel(column);
+			header.append(label);
+			append(header, ' ', cellWidth - label.length() + 1);
+		}
+		lines.add(withoutTrailingSpaces(header));
+
+		for(int row = 0; row < layout.height(); row++)
+		{
+			addHorizontalWalls(layout, row, cellWidth, rowWidth, lines);
+
+			final String label = Integer.toString(row + 1);
+			final StringBuilder line = new StringBuilder();
+			append(line, ' ', rowWidth - label.length());
+			line.append(label).append(' ');
+
+			for(int column = 0; column < layout.width(); column++)
+			{
+				line.append(layout.hasWall(GridEdge.at(column, row, Axis.VERTICAL)) ? '|' : ' ');
+				final GridCoordinate tile = GridCoordinate.at(column, row);
+				line.append(layout.terrainAt(tile).map(terrain -> markers.getOrDefault(tile, symbol.apply(terrain)))
+					.orElse(Character.valueOf(' ')).charValue());
+				append(line, ' ', cellWidth - 1);
+			}
+
+			line.append(layout.hasWall(GridEdge.at(layout.width(), row, Axis.VERTICAL)) ? '|' : ' ');
+			lines.add(withoutTrailingSpaces(line));
+		}
+
+		addHorizontalWalls(layout, layout.height(), cellWidth, rowWidth, lines);
+		return Collections.unmodifiableList(lines);
+	}
+
+	private static void addHorizontalWalls(final TacticalLayout layout, final int row,
+										   final int cellWidth, final int rowWidth, final List<String> lines)
+	{
+		final StringBuilder line = new StringBuilder();
+		append(line, ' ', rowWidth + 1);
+		boolean previous = false;
+		for(int column = 0; column < layout.width(); column++)
+		{
+			final boolean wall = layout.hasWall(GridEdge.at(column, row, Axis.HORIZONTAL));
+			line.append((previous || wall) ? '+' : ' ');
+			append(line, wall ? '-' : ' ', cellWidth);
+			previous = wall;
+		}
+		line.append(previous ? '+' : ' ');
+		final String walls = withoutTrailingSpaces(line);
+		if(!walls.isEmpty())
+			lines.add(walls);
+	}
+
+	private static void append(final StringBuilder text, final char value, final int count)
+	{
+		for(int i = 0; i < count; i++)
+			text.append(value);
+	}
+
+	private static String withoutTrailingSpaces(final StringBuilder text)
+	{
+		int end = text.length();
+		while((end > 0) && (text.charAt(end - 1) == ' '))
+			end--;
+		return text.substring(0, end);
+	}
+}
