@@ -35,22 +35,67 @@ public final class TacticalEncounterText
 	 */
 	public static Optional<String> textFor(final MOB viewer, final SightMode selectedMode)
 	{
+		final Snapshot snapshot = snapshotFor(viewer, selectedMode);
+		if(snapshot == null)
+			return Optional.empty();
+
+		final String text = snapshot.text();
+		return text.isEmpty() ? Optional.empty() : Optional.of(text);
+	}
+
+	static Snapshot snapshotFor(final MOB viewer, final SightMode selectedMode)
+	{
 		final Room room = viewer.location();
 		final EncounterManager manager = room == null ? null : room.getEncounterManager();
 		final Encounter current = manager == null ? null : manager.getEncounter();
 		if(!(current instanceof GeneralEncounter) || !room.isInhabitant(viewer))
-			return Optional.empty();
+			return null;
 
 		final GeneralEncounter encounter = (GeneralEncounter)current;
 		final TacticalEncounterView view = encounter.tacticalView(viewer, selectedMode).orElse(null);
 		if(view == null)
-			return Optional.empty();
+			return null;
 
-		final String text = render(view, renderKnownEntrances(encounter.roomLayout(), room, viewer));
+		final Snapshot snapshot = new Snapshot(viewer, room, manager, encounter, view);
+		return snapshot.isCurrent() ? snapshot : null;
+	}
 
-		// Travel or encounter completion may have invalidated the view while it was being built.
-		return (manager.getEncounter() == current) && (viewer.location() == room) && room.isInhabitant(viewer)
-			? Optional.of(text) : Optional.empty();
+	static final class Snapshot
+	{
+		private final MOB viewer;
+		private final Room room;
+		private final EncounterManager manager;
+		private final GeneralEncounter encounter;
+		final TacticalEncounterView view;
+
+		Snapshot(final MOB viewer, final Room room, final EncounterManager manager,
+				 final GeneralEncounter encounter, final TacticalEncounterView view)
+		{
+			this.viewer = viewer;
+			this.room = room;
+			this.manager = manager;
+			this.encounter = encounter;
+			this.view = view;
+		}
+
+		boolean isCurrent()
+		{
+			return (manager.getEncounter() == encounter) && (encounter.getState() != GeneralEncounter.State.COMPLETED)
+				&& (viewer.location() == room) && room.isInhabitant(viewer);
+		}
+
+		boolean sameEncounter(final Snapshot other)
+		{
+			return (encounter == other.encounter) && (viewer == other.viewer);
+		}
+
+		String text()
+		{
+			final String text = render(view, renderKnownEntrances(encounter.roomLayout(), room, viewer));
+
+			// A room change or encounter completion can invalidate a view during rendering.
+			return isCurrent() ? text : "";
+		}
 	}
 
 	/**

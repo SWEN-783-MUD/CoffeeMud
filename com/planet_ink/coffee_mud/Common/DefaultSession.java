@@ -11,6 +11,7 @@ import com.planet_ink.coffee_mud.Abilities.interfaces.*;
 import com.planet_ink.coffee_mud.Areas.interfaces.*;
 import com.planet_ink.coffee_mud.Behaviors.interfaces.*;
 import com.planet_ink.coffee_mud.CharClasses.interfaces.*;
+import com.planet_ink.coffee_mud.Combat.TacticalTextUpdates;
 import com.planet_ink.coffee_mud.Commands.interfaces.*;
 import com.planet_ink.coffee_mud.Common.interfaces.*;
 import com.planet_ink.coffee_mud.Common.interfaces.Session.SessionFilter;
@@ -78,6 +79,7 @@ public class DefaultSession implements Session
 	protected final Map<String, Double> gmcpSupports	= new TreeMap<String,Double>();
 	protected final Map<String, Long> 	gmcpPings		= new TreeMap<String,Long>();
 	private byte[] lastTacticalSnapshot;
+	private final TacticalTextUpdates tacticalTextUpdates = new TacticalTextUpdates();
 
 	protected final Map<String,String>	strCache		= new TreeMap<String,String>();
 	protected final String[]			mcpKey			= new String[1];
@@ -3185,14 +3187,20 @@ public class DefaultSession implements Session
 		}
 	}
 
-	private void sendTacticalSnapshot()
+	private void updateTacticalDisplay()
 	{
 		if(!isInlineAllowed(InProto.GMCP, "tactical.snapshot", 1))
 		{
 			lastTacticalSnapshot = null;
+			final MOB viewer = mob;
+			final String update = tacticalTextUpdates.poll((viewer != null) && (viewer.session() == this) ? viewer : null);
+			if(!update.isEmpty() && (viewer.session() == this))
+				viewer.tell(update);
 			return;
 		}
 
+		// Clients with a persistent tactical panel receive the snapshot instead of scrolling updates.
+		tacticalTextUpdates.clear();
 		final byte[] snapshot = CMLib.protocol().processGmcp(this, "tactical.snapshot", gmcpSupports, msdpReportables);
 		if((snapshot == null) || Arrays.equals(snapshot, lastTacticalSnapshot))
 			return;
@@ -3228,7 +3236,7 @@ public class DefaultSession implements Session
 			{
 				nextMsdpPing=activeMillis+MSDPPINGINTERVAL;
 				doProtocolPings();
-				sendTacticalSnapshot();
+				updateTacticalDisplay();
 			}
 			final InputCallback callBack=this.inputCallback;
 			if(killFlag)

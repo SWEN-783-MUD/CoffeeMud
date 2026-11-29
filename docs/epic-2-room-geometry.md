@@ -269,6 +269,15 @@ heartbeat when that viewer's snapshot changes. Each connection starts
 with its own snapshot. The panel and `TACTICALMAP` use the same server
 view and formatter, so other clients can continue using the text command.
 
+## Follow the encounter in a scrolling client
+
+Clients without a subscribed tactical panel receive a map when their turn
+starts. Between turns the session sends short turn and visible movement
+updates on its existing heartbeat. Changes during the same heartbeat can
+be combined into one update. The update uses the viewer's permitted state
+and keeps unseen participants out of the text. `TACTICALMAP` remains a free
+way to request the full current view.
+
 ## Verify
 
 From the checkout root, run the CoffeeMud test group with JDK 17 and Python.

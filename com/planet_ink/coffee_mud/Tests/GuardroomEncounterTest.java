@@ -11,6 +11,7 @@ import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
+import com.planet_ink.coffee_mud.Combat.TacticalTextUpdates;
 import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
 import com.planet_ink.coffee_mud.Common.interfaces.Session;
@@ -212,6 +213,13 @@ public class GuardroomEncounterTest extends StdTest
 		final EncounterParticipant ally = encounter.getParticipants().get(1);
 		check(encounter.getState() == GeneralEncounter.State.ACTIVE && encounter.getCurrentParticipant() == leader,
 			"The configured guardroom should start the opener's movement turn");
+		final TacticalTextUpdates aliceText = new TacticalTextUpdates();
+		final TacticalTextUpdates bobText = new TacticalTextUpdates();
+		check(aliceText.poll(alice.getMob()).contains("Your turn") && aliceText.poll(alice.getMob()).isEmpty(),
+			"The opener should receive a turn map once and stay quiet until something changes");
+		check(bobText.poll(bob.getMob()).contains("Turn: " + alice.getMob().name(bob.getMob()))
+			&& bobText.poll(bob.getMob()).isEmpty(), "An observer should receive one compact turn update");
+
 		check(alice.command("SURVEY").contains("Wait until the encounter ends"),
 			"An active participant should use the combat map");
 		final String map = alice.command("TACTICALMAP");
@@ -246,6 +254,10 @@ public class GuardroomEncounterTest extends StdTest
 			&& first.contains("You [B1]") && first.contains("Actions: 2"),
 			"First Stride should spend one action and redraw the moved marker: " + first);
 		checkResources(encounter, leader, "B1", 2, 1);
+		final String moveUpdate = bobText.poll(bob.getMob());
+		check(moveUpdate.contains(alice.getMob().name(bob.getMob())) && moveUpdate.contains("moved to B1")
+			&& !moveUpdate.contains("Tactical map") && bobText.poll(bob.getMob()).isEmpty(),
+			"An off-turn viewer should receive one compact movement update");
 
 		check(alice.command("STRIDE", "C2").contains("can't stand on C2"), "The pillar must block a destination");
 		check(alice.command("STRIDE", "A3").contains("already on A3"), "The ally's tile must block a destination");
@@ -262,6 +274,11 @@ public class GuardroomEncounterTest extends StdTest
 			"The third Stride should reveal the guard, cross the ally, and hand off the turn: " + throughAlly);
 		checkResources(encounter, leader, "A4", 0, 2);
 		checkResources(encounter, ally, "A3", 3, 0);
+		final String turnUpdate = bobText.poll(bob.getMob());
+		check(turnUpdate.contains("Tactical map") && turnUpdate.contains("Your turn") && turnUpdate.contains("Actions: 3"),
+			"The next player's automatic turn map should show their current actions");
+		check(aliceText.poll(alice.getMob()).contains("Turn: " + bob.getMob().name(alice.getMob())),
+			"The previous player should see whose turn it is");
 
 		checkBrowserMap(alice, alice.command("TACTICALMAP"));
 		checkBrowserMap(bob, bob.command("TACTICALMAP"));
@@ -412,6 +429,9 @@ public class GuardroomEncounterTest extends StdTest
 		final String hiddenTurn = alice.command("TACTICALMAP", "LIMITED");
 		check(hiddenTurn.contains("Turn: Unseen participant") && !hiddenTurn.contains("Guard"),
 			"The turn line must not name a guard screened from the viewer: " + hiddenTurn);
+		final String hiddenTurnUpdate = new TacticalTextUpdates().poll(alice.getMob());
+		check(hiddenTurnUpdate.contains("Turn: Unseen participant") && !hiddenTurnUpdate.contains("Guard"),
+			"Automatic text updates must honor the same turn visibility");
 		finish(manager, unknown);
 	}
 
