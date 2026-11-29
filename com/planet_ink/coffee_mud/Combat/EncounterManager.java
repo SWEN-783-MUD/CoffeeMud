@@ -304,23 +304,22 @@ public class EncounterManager
 			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
 
 		final PartySnapshot party = parties.findParty(actor);
-		final Set<EncounterParticipant> passable = new LinkedHashSet<>();
+		final Set<EncounterParticipant> allies = new LinkedHashSet<>();
 		if(party != null)
 		{
 			for(final EncounterParticipant participant : tactical.getParticipants())
 			{
 				final MOB ally = participant.getMob();
-				if((participant == mover) || (ally.location() != room) || !CMLib.flags().isStanding(ally)
-				|| !CMLib.flags().isAliveAwakeMobileUnbound(ally, true))
+				if((participant == mover) || (ally.location() != room))
 					continue;
 
 				final PartySnapshot allyParty = parties.findParty(ally);
 				if((allyParty != null) && (allyParty.getId() == party.getId()))
-					passable.add(participant);
+					allies.add(participant);
 			}
 		}
 
-		return tactical.stride(mover, destination, TACTICAL_SPEED_FEET, passable);
+		return tactical.stride(mover, destination, TACTICAL_SPEED_FEET, allies);
 	}
 
 	/**

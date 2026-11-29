@@ -22,6 +22,13 @@ public class TacticalMap extends StdCommand
 	@Override
 	public boolean execute(final MOB mob, final List<String> commands, final int metaFlags)
 	{
+		if((commands.size() == 2) && commands.get(1).startsWith("#"))
+		{
+			mob.tell(TacticalEncounterText.targetTextFor(mob, commands.get(1))
+				.orElseGet(() -> L("You can't see a combatant with that selector. Check TACTICALMAP.")));
+			return false;
+		}
+
 		final SightMode selected;
 		if(commands.size() == 1)
 			selected = null;
@@ -33,7 +40,7 @@ public class TacticalMap extends StdCommand
 			selected = SightMode.LIMITED;
 		else
 		{
-			mob.tell(L("Use TACTICALMAP, TACTICALMAP FULL, or TACTICALMAP LIMITED."));
+			mob.tell(L("Use TACTICALMAP, TACTICALMAP FULL, TACTICALMAP LIMITED, or a map selector such as TACTICALMAP #3."));
 			return false;
 		}
 

@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText.Snapshot;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.ParticipantStatus;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
 
@@ -41,7 +42,7 @@ public final class TacticalTextUpdates
 
 		final StringBuilder messages = new StringBuilder();
 		if(last != null && last.sightMode() == view.sightMode())
-			appendMoves(messages, last, view);
+			appendChanges(messages, last, view);
 		if(view.hasActiveTurn() && !view.viewerActions().isPresent() && turnChanged(last, view))
 		{
 			final String name = view.visibleTurn().map(Combatant::name)
@@ -51,23 +52,33 @@ public final class TacticalTextUpdates
 		return current.isCurrent() ? messages.toString() : "";
 	}
 
-	private static void appendMoves(final StringBuilder messages, final TacticalEncounterView last,
+	private static void appendChanges(final StringBuilder messages, final TacticalEncounterView last,
 									final TacticalEncounterView view)
 	{
-		final Map<Character, Combatant> seen = new HashMap<>();
+		final Map<String, Combatant> seen = new HashMap<>();
 		for(final Combatant participant : last.combatants())
-			seen.put(Character.valueOf(participant.marker()), participant);
+			seen.put(participant.selector(), participant);
 
-		// Only describe moves between positions this viewer was permitted to see.
+		// Describe changes only for combatants the viewer saw in both snapshots.
 		for(final Combatant participant : view.combatants())
 		{
-			if(participant.isViewer())
+			final Combatant before = seen.get(participant.selector());
+			if(before == null)
 				continue;
-			final Combatant before = seen.get(Character.valueOf(participant.marker()));
-			if((before != null) && !participant.tile().equals(before.tile()))
+
+			if(before.status() != participant.status())
+			{
+				if(participant.status() == ParticipantStatus.DEFEATED)
+					messages.append(CMLib.lang().L("@x1 [@x2] was defeated.\n\r", participant.name(), participant.selector()));
+				else
+				if(participant.status() == ParticipantStatus.UNCONSCIOUS)
+					messages.append(CMLib.lang().L("@x1 [@x2] fell unconscious.\n\r", participant.name(), participant.selector()));
+			}
+			else
+			if(!participant.isViewer() && participant.occupiesTile() && !participant.tile().equals(before.tile()))
 			{
 				messages.append(CMLib.lang().L("@x1 [@x2] moved to @x3.\n\r", participant.name(),
-					String.valueOf(participant.marker()), participant.tile().label()));
+					participant.selector(), participant.tile().label()));
 			}
 		}
 	}
@@ -77,8 +88,8 @@ public final class TacticalTextUpdates
 		if((last == null) || !last.hasActiveTurn() || (last.round() != view.round()))
 			return true;
 
-		final Character before = last.visibleTurn().map(Combatant::marker).orElse(null);
-		final Character now = view.visibleTurn().map(Combatant::marker).orElse(null);
+		final String before = last.visibleTurn().map(Combatant::selector).orElse(null);
+		final String now = view.visibleTurn().map(Combatant::selector).orElse(null);
 		return !Objects.equals(before, now);
 	}
 }

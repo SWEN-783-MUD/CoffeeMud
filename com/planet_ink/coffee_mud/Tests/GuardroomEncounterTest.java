@@ -259,6 +259,11 @@ public class GuardroomEncounterTest extends StdTest
 			&& !moveUpdate.contains("Tactical map") && bobText.poll(bob.getMob()).isEmpty(),
 			"An off-turn viewer should receive one compact movement update");
 
+		final String wall = alice.command("STRIDE", "C1");
+		check(wall.contains("wall between B1 and C1") && wall.contains("can't reach C1 in one Stride"),
+			"A failed adjacent Stride should identify the wall at the direct step: " + wall);
+		checkResources(encounter, leader, "B1", 2, 1);
+
 		check(alice.command("STRIDE", "C2").contains("can't stand on C2"), "The pillar must block a destination");
 		check(alice.command("STRIDE", "A3").contains("already on A3"), "The ally's tile must block a destination");
 		checkResources(encounter, leader, "B1", 2, 1);

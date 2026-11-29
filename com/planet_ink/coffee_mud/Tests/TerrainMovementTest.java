@@ -44,6 +44,8 @@ public class TerrainMovementTest extends StdTest
 		try
 		{
 			checkGuardroom();
+			checkWalledCorridor();
+			checkMultiTileBarrier();
 			checkCornerClearance();
 			checkIrregularRoom();
 			checkRouteCosts();
@@ -77,6 +79,41 @@ public class TerrainMovementTest extends StdTest
 		checkBothWays(guardroom, A2, a3, Status.BLOCKED_TERRAIN, a3, null);
 		checkBothWays(guardroom, A1, c1, Status.NON_ADJACENT, null, null);
 		checkBothWays(guardroom, A1, A1, Status.NON_ADJACENT, null, null);
+	}
+
+	private static void checkWalledCorridor()
+	{
+		final GridCoordinate c1 = GridCoordinate.parse("C1");
+		final GridCoordinate c2 = GridCoordinate.parse("C2");
+		final GridCoordinate b3 = GridCoordinate.parse("B3");
+		final GridEdge north = GridEdge.between(B1, B2);
+		final GridEdge south = GridEdge.between(B2, b3);
+		final TacticalLayout corridor = openFloor(3, 3)
+			.wall(GridEdge.between(A1, A2)).wall(north).wall(GridEdge.between(c1, c2))
+			.wall(GridEdge.between(A2, GridCoordinate.parse("A3"))).wall(south)
+			.wall(GridEdge.between(c2, GridCoordinate.parse("C3"))).build();
+
+		checkBothWays(corridor, A2, B2, Status.ALLOWED, null, null);
+		checkBothWays(corridor, B2, c2, Status.ALLOWED, null, null);
+		checkBothWays(corridor, B2, B1, Status.BLOCKED_WALL, null, north);
+		checkBothWays(corridor, B2, b3, Status.BLOCKED_WALL, null, south);
+		checkStatus(corridor, A2, B1, Status.BLOCKED_WALL);
+		checkStatus(corridor, B1, A2, Status.BLOCKED_WALL);
+	}
+
+	private static void checkMultiTileBarrier()
+	{
+		final GridCoordinate c1 = GridCoordinate.parse("C1");
+		final GridCoordinate c2 = GridCoordinate.parse("C2");
+		final GridCoordinate a3 = GridCoordinate.parse("A3");
+		final GridCoordinate b3 = GridCoordinate.parse("B3");
+		final GridCoordinate c3 = GridCoordinate.parse("C3");
+		final TacticalLayout barrier = openFloor(3, 3)
+			.tile(B1, GridTerrain.SOLID_OBSTACLE).tile(B2, GridTerrain.SOLID_OBSTACLE).build();
+
+		checkBothWays(barrier, A1, B1, Status.BLOCKED_TERRAIN, B1, null);
+		checkBothWays(barrier, A2, B2, Status.BLOCKED_TERRAIN, B2, null);
+		checkCost(TerrainMovement.checkRoute(barrier, Arrays.asList(A1, A2, a3, b3, c3, c2, c1), 0), 30, 0);
 	}
 
 	private static void checkCornerClearance()

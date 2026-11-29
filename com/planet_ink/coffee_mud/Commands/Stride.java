@@ -7,6 +7,9 @@ import com.planet_ink.coffee_mud.Combat.GeneralEncounter.StrideResult;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.GridEdge;
+import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
+import com.planet_ink.coffee_mud.core.tactical.TerrainMovement.StepResult;
 
 /** Moves the active participant to a tactical destination for one action. */
 public class Stride extends StdCommand
@@ -74,10 +77,41 @@ public class Stride extends StdCommand
 			mob.tell(L("Someone is already on @x1.", destination.label()));
 			break;
 		case UNREACHABLE:
-			mob.tell(L("You can't reach @x1 in one Stride.", destination.label()));
+			tellUnreachable(mob, destination, result.terrainFailure().orElse(null));
 			break;
 		}
 		return false;
+	}
+
+	private void tellUnreachable(final MOB mob, final GridCoordinate destination, final StepResult failure)
+	{
+		if(failure != null)
+		{
+			switch(failure.status())
+			{
+			case BLOCKED_WALL:
+			{
+				final GridEdge edge = failure.blockingEdge().get();
+				final GridCoordinate first = GridCoordinate.at(edge.column() - (edge.axis() == Axis.VERTICAL ? 1 : 0),
+					edge.row() - (edge.axis() == Axis.HORIZONTAL ? 1 : 0));
+				final GridCoordinate second = GridCoordinate.at(edge.column(), edge.row());
+				mob.tell(L("A wall between @x1 and @x2 blocks the direct step to @x3.",
+					first.label(), second.label(), destination.label()));
+				break;
+			}
+			case BLOCKED_TERRAIN:
+				mob.tell(L("The direct step to @x1 is blocked by terrain at @x2.",
+					destination.label(), failure.blockingTile().get().label()));
+				break;
+			case MISSING_TILE:
+				mob.tell(L("The direct step to @x1 needs room beside it at @x2.",
+					destination.label(), failure.blockingTile().get().label()));
+				break;
+			default:
+				break;
+			}
+		}
+		mob.tell(L("You can't reach @x1 in one Stride.", destination.label()));
 	}
 
 	/** {@inheritDoc} */

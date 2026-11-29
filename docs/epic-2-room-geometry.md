@@ -156,8 +156,25 @@ The resource describes north-to-south terrain rows separated by slashes.
 Use `.` for floor, `T` for a low obstacle, `#` for a solid obstacle,
 and `_` for an omitted square. Each comma-separated `walls` entry names
 a pair of adjacent coordinates. Starting lists are space-separated and
-must reference walkable tiles. The first library associates this one
-resource with one room ID.
+must reference walkable tiles. The guardroom example uses a single
+room ID. The assignment manifest below can map additional rooms.
+
+## Assign layouts to more rooms
+
+Set `-Dcoffeemud.tacticalRoomAssignments=tactical/rooms.properties` to load a
+Java properties file under `resources/` at server startup. Each entry maps
+a room ID to its layout resource relative to `resources/`.
+
+```properties
+Training#21 = tactical/guardroom.properties
+Training#22 = tactical/default-room.properties
+```
+
+Room IDs are case insensitive. Escape spaces in keys as `\ ` if needed.
+Assignments apply within the enabled encounter area. The legacy guardroom ID
+takes precedence if configured. An invalid assignment gives a layout error for
+that room, while other rooms can still use their own layout or the default.
+Fix the authoring data and restart the host.
 
 ## Enable a default layout
 
@@ -209,7 +226,7 @@ and a full combat loop are outside the guardroom checkpoint.
 
 ## Compare sight modes
 
-The guardroom starts each viewer in Full Board for this playtest.
+The default guardroom playtest starts each viewer in Full Board.
 `TACTICALMAP LIMITED` applies terrain sight from that viewer's tile.
 `TACTICALMAP FULL` shows eligible participants regardless of terrain
 sight. The selection lasts for the viewer's current encounter and costs
@@ -269,10 +286,37 @@ heartbeat when that viewer's snapshot changes. Each connection starts
 with its own snapshot. The panel and `TACTICALMAP` use the same server
 view and formatter, so other clients can continue using the text command.
 
+## Identify participants from the tactical map
+
+The legend lists stable selectors such as `#3` and `#4`. Use
+`TACTICALMAP #3` to check that combatant's visible name and coordinate.
+Changing position or briefly disappearing from view does not change an
+identifier. A concealed, unknown or defeated selector returns the same
+unavailable message. Strike and its target selection rules belong to
+the encounter action implementation.
+
+The guardroom starts in Full Board unless the server is started with
+`-Dcoffeemud.tacticalLimitedSightByDefault=true`. Either setting allows
+each player to choose the other mode for their current encounter.
+
+### Occupancy after a combat outcome
+
+When combat rules confirm knockout, `GeneralEncounter.setUnconscious`
+updates the tactical view and allows teammates to move through the
+still-occupied tile. A teammate may never finish their move there.
+Ordinary sleep alone does not count as a knockout.
+
+When combat rules confirm an enemy's defeat,
+`GeneralEncounter.releaseDefeatedEnemy` frees the tile but keeps the
+enemy in the roster and in permitted defeat feedback. Repeated release
+is harmless. An explicit reset can create a fresh encounter with its
+own positions. The APIs do not apply damage or advance the turn. Epic 3
+action resolution must call them and handle those rules.
+
 ## Follow the encounter in a scrolling client
 
 Clients without a subscribed tactical panel receive a map when their turn
-starts. Between turns the session sends short turn and visible movement
+starts. Between turns the session sends short turn, visible movement and outcome
 updates on its existing heartbeat. Changes during the same heartbeat can
 be combined into one update. The update uses the viewer's permitted state
 and keeps unseen participants out of the text. `TACTICALMAP` remains a free

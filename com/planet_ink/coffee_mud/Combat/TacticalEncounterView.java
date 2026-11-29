@@ -21,24 +21,46 @@ public final class TacticalEncounterView
 		LIMITED
 	}
 
+	/** A status included in the permitted tactical view. */
+	public enum ParticipantStatus
+	{
+		/** An ordinary participant on the grid. */
+		PRESENT,
+		/** A player whose square remains occupied after knockout. */
+		UNCONSCIOUS,
+		/** An enemy whose square was released. Its tile is historical. */
+		DEFEATED
+	}
+
 	/** The visible name, marker, and tile of a participant. */
 	public static final class Combatant
 	{
-		private final char marker;
+		private final int rosterSlot;
+		private final boolean viewer;
 		private final String name;
 		private final GridCoordinate tile;
+		private final ParticipantStatus status;
 
-		Combatant(final char marker, final String name, final GridCoordinate tile)
+		Combatant(final int rosterSlot, final boolean viewer, final String name, final GridCoordinate tile,
+				  final ParticipantStatus status)
 		{
-			this.marker = marker;
+			this.rosterSlot = rosterSlot;
+			this.viewer = viewer;
 			this.name = name;
 			this.tile = tile;
+			this.status = status;
 		}
 
 		/** @return the participant's map and legend marker */
 		public char marker()
 		{
-			return marker;
+			return viewer ? '@' : (rosterSlot < 36 ? Character.forDigit(rosterSlot, 36) : '*');
+		}
+
+		/** @return the stable selector printed by the tactical map */
+		public String selector()
+		{
+			return "#" + Integer.toString(rosterSlot, 36);
 		}
 
 		/** @return the name the viewer is allowed to read */
@@ -53,10 +75,22 @@ public final class TacticalEncounterView
 			return tile;
 		}
 
+		/** @return whether the participant occupies their displayed tile */
+		public boolean occupiesTile()
+		{
+			return status != ParticipantStatus.DEFEATED;
+		}
+
+		/** @return the visible tactical status */
+		public ParticipantStatus status()
+		{
+			return status;
+		}
+
 		/** @return whether this participant is the viewer */
 		public boolean isViewer()
 		{
-			return marker == '@';
+			return viewer;
 		}
 	}
 
@@ -96,6 +130,21 @@ public final class TacticalEncounterView
 	public List<Combatant> combatants()
 	{
 		return combatants;
+	}
+
+	/**
+	 * Resolves a selector among the other combatants the viewer can see now.
+	 * @param selector the selector printed by the map
+	 * @return the visible combatant, or empty for an unknown or concealed selector
+	 */
+	public Optional<Combatant> visibleTarget(final String selector)
+	{
+		for(final Combatant combatant : combatants)
+		{
+			if(!combatant.isViewer() && combatant.occupiesTile() && combatant.selector().equalsIgnoreCase(selector))
+				return Optional.of(combatant);
+		}
+		return Optional.empty();
 	}
 
 	/** @return the current round number, or zero before the first active turn */

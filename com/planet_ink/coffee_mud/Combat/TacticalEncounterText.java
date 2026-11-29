@@ -43,6 +43,24 @@ public final class TacticalEncounterText
 		return text.isEmpty() ? Optional.empty() : Optional.of(text);
 	}
 
+	/**
+	 * Describes a currently visible combatant by their tactical-map selector.
+	 * @param viewer the character viewing the encounter
+	 * @param selector the selector from the map legend
+	 * @return the combatant's permitted description, or empty if unavailable
+	 */
+	public static Optional<String> targetTextFor(final MOB viewer, final String selector)
+	{
+		final Snapshot snapshot = snapshotFor(viewer, null);
+		if(snapshot == null)
+			return Optional.empty();
+
+		final Combatant target = snapshot.view.visibleTarget(selector).orElse(null);
+		if((target == null) || !snapshot.isCurrent())
+			return Optional.empty();
+		return Optional.of(CMLib.lang().L("@x1 [@x2] is at @x3.", target.name(), target.selector(), target.tile().label()));
+	}
+
 	static Snapshot snapshotFor(final MOB viewer, final SightMode selectedMode)
 	{
 		final Room room = viewer.location();
@@ -156,10 +174,28 @@ public final class TacticalEncounterText
 		final StringBuilder roster = new StringBuilder();
 		for(final Combatant combatant : view.combatants())
 		{
-			markers.put(combatant.tile(), Character.valueOf(combatant.marker()));
+			if(combatant.occupiesTile())
+				markers.put(combatant.tile(), Character.valueOf(combatant.marker()));
 			final String name = combatant.isViewer() ? CMLib.lang().L("You") : combatant.name();
-			roster.append(CMLib.lang().L("@x1  @x2 [@x3]", String.valueOf(combatant.marker()), name, combatant.tile().label()))
-				.append("\n\r");
+			if(combatant.occupiesTile())
+				roster.append(CMLib.lang().L("@x1  @x2 [@x3]", String.valueOf(combatant.marker()), name, combatant.tile().label()));
+			else
+				roster.append(CMLib.lang().L("   @x1 [@x2]", name, combatant.tile().label()));
+			if(!combatant.isViewer())
+				roster.append(" (").append(combatant.selector()).append(')');
+
+			switch(combatant.status())
+			{
+			case UNCONSCIOUS:
+				roster.append(CMLib.lang().L(" (unconscious)"));
+				break;
+			case DEFEATED:
+				roster.append(CMLib.lang().L(" (defeated)"));
+				break;
+			default:
+				break;
+			}
+			roster.append("\n\r");
 		}
 
 		final StringBuilder out = new StringBuilder(CMLib.lang().L("^HTactical map^N\n\r"));

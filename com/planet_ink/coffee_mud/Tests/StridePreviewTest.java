@@ -112,6 +112,17 @@ public class StridePreviewTest extends StdTest
 		place(twoEnemies, "second enemy", A2);
 		checkRejected(StridePreview.checkRoute(twoEnemies, MOVER, route, 0, Collections.singleton(ALLY)),
 			Status.BLOCKED_CREATURE_CORNER, 1, B1, A2);
+
+		if(!B1.equals(twoEnemies.release(ENEMY).orElse(null)) || twoEnemies.release(ENEMY).isPresent())
+			throw new AssertionError("Releasing a defeated actor should clear only its tile");
+		checkCost(StridePreview.checkRoute(twoEnemies, MOVER, route, 0, Collections.emptySet()), 5, 1);
+		place(twoEnemies, ENEMY, B1);
+		checkRejected(StridePreview.checkRoute(twoEnemies, MOVER, route, 0, Collections.emptySet()),
+			Status.BLOCKED_CREATURE_CORNER, 1, B1, A2);
+
+		place(encounter, "destination ally", B2);
+		checkRejected(StridePreview.checkRoute(encounter, MOVER, route, 0, Collections.singleton("destination ally")),
+			Status.OCCUPIED_DESTINATION, 1, B2);
 	}
 
 	private static void checkTerrain()

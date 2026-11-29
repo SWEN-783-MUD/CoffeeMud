@@ -129,6 +129,19 @@ public final class EncounterOccupancy<P>
 		return true;
 	}
 
+	/**
+	 * Releases a participant's tile so it can be used for another placement or move.
+	 * @param participant the participant whose occupancy ends
+	 * @return the previous tile, or empty if the participant was already unplaced
+	 */
+	public synchronized Optional<GridCoordinate> release(final P participant)
+	{
+		final GridCoordinate tile = positions.remove(Objects.requireNonNull(participant, "participant"));
+		if(tile != null)
+			occupants.remove(tile);
+		return Optional.ofNullable(tile);
+	}
+
 	synchronized MovementSnapshot<P> movementSnapshot(final P participant)
 	{
 		return new MovementSnapshot<>(positions.get(participant), occupants);

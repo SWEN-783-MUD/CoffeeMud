@@ -73,8 +73,14 @@ public class EncounterOccupancyTest extends StdTest
 		checkPosition(second, "scout", A1);
 		if(first.positionOf("scout").isPresent() || first.occupantAt(B1).isPresent())
 			throw new AssertionError("The second encounter's placements should leave the first unchanged");
+		if(!second.relocate("guard", B1, B2))
+			throw new AssertionError("The second encounter should be able to move its guard south");
+		checkPosition(first, "guard", A1);
+		checkPosition(second, "guard", B2);
+		if(first.occupantAt(B2).isPresent() || second.occupantAt(B1).isPresent())
+			throw new AssertionError("Moving the guard must change occupancy only in the second encounter");
 		if(!initialMap.equals(TacticalLayoutText.render(layout)))
-			throw new AssertionError("Placing participants should preserve the authored map");
+			throw new AssertionError("Placement and movement should preserve the authored map");
 	}
 
 	private static void checkRejectedPlacements(final TacticalLayout layout)

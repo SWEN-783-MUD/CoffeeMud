@@ -3,6 +3,7 @@ package com.planet_ink.coffee_mud.Combat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.ParticipantStatus;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
@@ -22,6 +24,8 @@ import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalSight;
+import com.planet_ink.coffee_mud.core.tactical.TerrainMovement;
+import com.planet_ink.coffee_mud.core.tactical.TerrainMovement.StepResult;
 
 /**
  * An unstructured combat encounter initialized with its starting participants.
@@ -49,6 +53,9 @@ public class GeneralEncounter implements Encounter
 	private final EncounterOccupancy<EncounterParticipant> occupancy;
 	private final TacticalSight sight;
 	private final TacticalMelee melee;
+	private final SightMode initialSightMode;
+	private final Set<EncounterParticipant> unconscious = new HashSet<>();
+	private final Map<EncounterParticipant, GridCoordinate> defeated = new HashMap<>();
 	private final Map<EncounterParticipant, SightMode> sightModes = new HashMap<>();
 	/** Phase reads must be safe while the party library holds its character lock. */
 	private volatile State state=State.PENDING;
@@ -81,11 +88,24 @@ public class GeneralEncounter implements Encounter
 
 		private final Status status;
 		private final int feet;
+		private final StepResult terrainFailure;
 
 		StrideResult(final Status status, final int feet)
 		{
+			this(status, feet, null);
+		}
+
+		private StrideResult(final Status status, final int feet, final StepResult terrainFailure)
+		{
 			this.status = status;
 			this.feet = feet;
+			this.terrainFailure = terrainFailure;
+		}
+
+		/** @return the terrain blocking a direct step when no route was found, if known */
+		public Optional<StepResult> terrainFailure()
+		{
+			return Optional.ofNullable(terrainFailure);
 		}
 
 		/** @return the outcome of the action */
@@ -121,6 +141,7 @@ public class GeneralEncounter implements Encounter
 		participants=Collections.unmodifiableList(copy);
 		this.roomLayout=roomLayout;
 		this.occupancy=occupancy;
+		initialSightMode = Boolean.getBoolean("coffeemud.tacticalLimitedSightByDefault") ? SightMode.LIMITED : SightMode.FULL_BOARD;
 		sight = occupancy == null ? null : new TacticalSight(occupancy.layout());
 		melee = occupancy == null ? null : new TacticalMelee(occupancy.layout());
 	}
@@ -146,6 +167,41 @@ public class GeneralEncounter implements Encounter
 	{
 		Objects.requireNonNull(participant, "participant");
 		return occupancy == null ? Optional.empty() : occupancy.positionOf(participant);
+	}
+
+	/**
+	 * Updates tactical presentation and passage after the combat rules change a player's knockout state.
+	 * The player retains their position. The caller owns HP, turn resolution, and recovery rules.
+	 * @param participant the enrolled player whose state changed
+	 * @param knockedOut whether the player is unconscious
+	 * @return whether their tactical state changed
+	 */
+	public synchronized boolean setUnconscious(final EncounterParticipant participant, final boolean knockedOut)
+	{
+		if((occupancy == null) || (state == State.COMPLETED) || participant.getMob().isMonster()
+		|| !occupancy.positionOf(participant).isPresent())
+			return false;
+
+		return knockedOut ? unconscious.add(participant) : unconscious.remove(participant);
+	}
+
+	/**
+	 * Releases an enemy's square after the combat rules confirm its defeat.
+	 * Its roster identity and last location are kept for permitted map feedback.
+	 * The caller owns turn advancement and encounter completion.
+	 * @param participant the defeated enemy enrolled in this tactical encounter
+	 * @return whether the enemy's square was released
+	 */
+	public synchronized boolean releaseDefeatedEnemy(final EncounterParticipant participant)
+	{
+		if((occupancy == null) || (state == State.COMPLETED) || !participant.getMob().isMonster())
+			return false;
+
+		final GridCoordinate tile = occupancy.release(participant).orElse(null);
+		if(tile == null)
+			return false;
+		defeated.put(participant, tile);
+		return true;
 	}
 
 	/**
@@ -185,7 +241,7 @@ public class GeneralEncounter implements Encounter
 
 		if(selectedMode != null)
 			sightModes.put(observer, selectedMode);
-		final SightMode mode = sightModes.getOrDefault(observer, SightMode.FULL_BOARD);
+		final SightMode mode = sightModes.getOrDefault(observer, initialSightMode);
 
 		final EncounterParticipant turn = getCurrentParticipant();
 		final List<Combatant> visible = new ArrayList<>();
@@ -196,7 +252,8 @@ public class GeneralEncounter implements Encounter
 		for(final EncounterParticipant participant : participants)
 		{
 			index++;
-			final GridCoordinate tile = occupancy.positionOf(participant).orElse(null);
+			final GridCoordinate defeatedTile = defeated.get(participant);
+			final GridCoordinate tile = defeatedTile == null ? occupancy.positionOf(participant).orElse(null) : defeatedTile;
 			if(tile == null)
 				continue;
 
@@ -206,9 +263,11 @@ public class GeneralEncounter implements Encounter
 			|| ((mode == SightMode.LIMITED) && !sight.canSee(origin, tile))))
 				continue;
 
-			final Combatant entry = new Combatant(self ? '@' : Character.forDigit(index, 36), character.name(viewer), tile);
+			final ParticipantStatus status = defeatedTile != null ? ParticipantStatus.DEFEATED
+				: (unconscious.contains(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
+			final Combatant entry = new Combatant(index, self, character.name(viewer), tile, status);
 			visible.add(entry);
-			if(participant == turn)
+			if((participant == turn) && (defeatedTile == null))
 				visibleTurn = entry;
 		}
 
@@ -217,13 +276,13 @@ public class GeneralEncounter implements Encounter
 	}
 
 	synchronized StrideResult stride(final EncounterParticipant mover, final GridCoordinate destination,
-									final int speedFeet, final Set<EncounterParticipant> passableOccupants)
+									final int speedFeet, final Set<EncounterParticipant> allies)
 	{
 		if((mover != getCurrentParticipant()) || (mover.getActionsRemaining() == 0))
 			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
 
 		final GridCoordinate from = occupancy.positionOf(mover).orElse(null);
-		if(from == null)
+		if((from == null) || unconscious.contains(mover))
 			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
 		if(from.equals(destination))
 			return new StrideResult(StrideResult.Status.ALREADY_THERE, 0);
@@ -234,11 +293,24 @@ public class GeneralEncounter implements Encounter
 		if(occupancy.occupantAt(destination).isPresent())
 			return new StrideResult(StrideResult.Status.OCCUPIED_DESTINATION, 0);
 
+		// Check knockout and occupancy under the same lock as the move.
+		final Set<EncounterParticipant> passableOccupants = new HashSet<>();
+		for(final EncounterParticipant ally : allies)
+		{
+			final MOB character = ally.getMob();
+			if(unconscious.contains(ally) || (CMLib.flags().isStanding(character) && CMLib.flags().isAliveAwakeMobileUnbound(character, true)))
+				passableOccupants.add(ally);
+		}
+
 		final int diagonals = mover.getDiagonalCount();
 		final List<GridCoordinate> steps = StridePathfinder.find(occupancy, mover, destination, diagonals, speedFeet,
 			passableOccupants);
 		if(steps.isEmpty())
-			return new StrideResult(StrideResult.Status.UNREACHABLE, 0);
+		{
+			// An adjacent blocked step can explain a failed search without guessing why a longer route failed.
+			final StepResult direct = TerrainMovement.checkStep(occupancy.layout(), from, destination);
+			return new StrideResult(StrideResult.Status.UNREACHABLE, 0, direct.blockingTile().isPresent() || direct.blockingEdge().isPresent() ? direct : null);
+		}
 
 		final StridePreview.Result preview = StridePreview.checkRoute(occupancy, mover, steps, diagonals, passableOccupants);
 		if(!preview.isAllowed() || (preview.distanceFeet().getAsInt() > speedFeet)
