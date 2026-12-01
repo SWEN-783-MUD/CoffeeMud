@@ -7,9 +7,11 @@ package com.planet_ink.coffee_mud.Combat;
  * several participants can receive the same placeholder coordinates; these
  * values must never be treated as a valid occupied tactical grid.
  *
- * <p>The default finalizer remains BLOCKED until real providers replace these
- * placeholders. Keeping that boundary prevents test numbers from silently
- * becoming production combat rules.</p>
+ * <p>The temporary finalizer returns READY so the encounter turn loop can run.
+ * Everyone has the same placeholder initiative total, so enrollment order is
+ * the deterministic temporary tie order. Placeholder coordinates do not create
+ * a tactical grid or permit spatial actions. Replace this provider when real
+ * placement and initiative integration is available.</p>
  */
 public final class EncounterSetupStubs implements EncounterSetup.Finalizer
 {
@@ -76,17 +78,19 @@ public final class EncounterSetupStubs implements EncounterSetup.Finalizer
 	}
 
 	/**
-	 * Keeps setup blocked while only placeholder numbers are available.
-	 * TODO MUD-3.3: replace this provider with real placement and initiative
-	 * integration, returning READY only after both decisions are committed.
-	 * The numeric methods above intentionally have no production side effects.
+	 * Allows round one to start using temporary setup assumptions.
+	 * Equal placeholder initiative totals retain the supplied enrollment order;
+	 * no rolled initiative sorting or tactical tile assignment occurs here.
+	 * TODO MUD-3.3: replace this permissive provider with real placement and
+	 * initiative integration, returning READY only after valid decisions commit.
+	 * Missing real prerequisites should then report BLOCKED or FAILED.
 	 * @param encounter pending encounter with its final initial-admission roster
-	 * @return BLOCKED with an explanation of the missing real providers
+	 * @return READY explicitly identifying the placeholder setup
 	 */
 	@Override
 	public EncounterSetup.Result finish(final GeneralEncounter encounter)
 	{
-		return new EncounterSetup.Result(EncounterSetup.Status.BLOCKED,
-			"Starting placement and initiative providers are not implemented.");
+		return new EncounterSetup.Result(EncounterSetup.Status.READY,
+			"Placeholder setup: no tactical placement; equal initiative retains enrollment order.");
 	}
 }

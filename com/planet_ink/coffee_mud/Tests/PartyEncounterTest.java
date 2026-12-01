@@ -145,7 +145,7 @@ public class PartyEncounterTest extends StdTest
 				// Existing manual initiation uses the same manager and captures the opener's current approach.
 				final CMMsg nativeAttack = CMClass.getMsg(guard,alice.getMob(),null,CMMsg.MSG_WEAPONATTACK,null);
 				check(room.okMessage(guard,nativeAttack),"Native attack permission should return after the encounter ends.");
-				check(alice.command("KILL","Guard").contains("is pending"),"The team's KILL trigger should still open an encounter.");
+				check(alice.command("KILL","Guard").contains("was opened"),"The team's KILL trigger should still open an encounter.");
 				final GeneralEncounter manual = (GeneralEncounter)manager.getEncounter();
 				check(manual.getParticipants().size() == 3 && manual.getParticipants().get(0).getMob() == alice.getMob()
 						&& manual.getParticipants().get(0).getApproach().entrySide == Directions.WEST,
@@ -201,7 +201,7 @@ public class PartyEncounterTest extends StdTest
 			present.getMob().recoverPhyStats();
 			final int guardHP=guard.curState().getHitPoints();
 			final double openingActions=opener.getMob().actions();
-			check(opener.command("KILL","Guard").contains("is pending"),"An opening attack must start pending setup.");
+			check(opener.command("KILL","Guard").contains("was opened"),"An opening attack must start pending setup.");
 			final GeneralEncounter manual=(GeneralEncounter)manager.getEncounter();
 			checkInitialMembers(manual,opener,present,guard);
 			check(guard.curState().getHitPoints()==guardHP && opener.getMob().actions()==openingActions
@@ -381,6 +381,11 @@ public class PartyEncounterTest extends StdTest
 		private long setupTime;
 		private final EncounterManager manager = new EncounterManager(this,() -> setupTime,(task,delay) -> { })
 		{
+			// These fixtures explicitly activate after checking pending restrictions.
+			{
+				setSetupFinalizer(enc -> new com.planet_ink.coffee_mud.Combat.EncounterSetup.Result(
+					com.planet_ink.coffee_mud.Combat.EncounterSetup.Status.BLOCKED,"Fixture awaiting explicit setup"));
+			}
 			/** {@inheritDoc} */
 			@Override
 			public boolean isEnabled()

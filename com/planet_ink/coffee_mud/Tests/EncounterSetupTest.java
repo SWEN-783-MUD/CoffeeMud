@@ -20,8 +20,9 @@ public class EncounterSetupTest extends StdTest
 	{
 		try
 		{
-			run(false);
-			run(true);
+			run(false,false);
+			run(true,false);
+			run(false,true);
 			return null;
 		}
 		catch(final Exception | AssertionError error) { return error.toString(); }
@@ -40,7 +41,7 @@ public class EncounterSetupTest extends StdTest
 		};
 		@Override public EncounterManager getEncounterManager() { return manager; }
 	}
-	private static void run(final boolean late) throws Exception
+	private static void run(final boolean late, final boolean blocked) throws Exception
 	{
 		final Area area=CMClass.getAreaType("StdArea");
 		final SetupRoom room=new SetupRoom();
@@ -58,6 +59,8 @@ public class EncounterSetupTest extends StdTest
 			alice.command("PARTY","CREATE");
 			final String invite=PartyInviteCommandTest.sentId(alice.command("PARTY","INVITE",bob.getMob().Name()));
 			bob.command("PARTY","ACCEPT",invite);
+			if(blocked)
+				room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.BLOCKED,"Fixture missing provider"));
 			check(room.manager.startEncounter(alice.getMob(),guard),"Opening should register setup");
 			final GeneralEncounter encounter=(GeneralEncounter)room.manager.getEncounter();
 			check(room.manager.getSetupStatus()==EncounterSetup.Status.JOINING,"Adjacent teammate should get a window");
@@ -74,23 +77,39 @@ public class EncounterSetupTest extends StdTest
 			final List<EncounterParticipant> snapshot=encounter.getParticipants();
 			room.now=15000L;
 			room.tasks.get(0).run();
-			check(room.manager.getSetupStatus()==EncounterSetup.Status.BLOCKED && encounter.getRound()==0,"Missing providers must block activation");
-			room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.READY,"Fixture placement and initiative supplied"));
-			check(room.manager.finishSetup(encounter) && encounter.getRound()==1,"Ready retry should activate round one");
+			if(blocked)
+			{
+				check(room.manager.getSetupStatus()==EncounterSetup.Status.BLOCKED && encounter.getRound()==0,"An explicit missing provider must still block activation");
+				room.manager.setSetupFinalizer(new EncounterSetupStubs());
+				check(room.manager.finishSetup(encounter),"Placeholder provider should unblock setup");
+			}
+			check(room.manager.getSetupStatus()==EncounterSetup.Status.READY && encounter.getState()==GeneralEncounter.State.ACTIVE
+				&& encounter.getRound()==1,"Default placeholders should activate round one at the deadline");
+			check(encounter.getCurrentParticipant()==encounter.getParticipants().get(0)
+				&& encounter.getCurrentParticipant().getActionsRemaining()==3,"Placeholder order should start the opener with three actions");
 			check(!room.manager.finishSetup(encounter),"Repeated finalization must not grant another turn");
 			check(snapshot.size()==encounter.getParticipants().size(),"Finalization must preserve enrollment");
 			check(!encounter.addPendingParticipant(new EncounterParticipant(bob.getMob())),"Active encounters reject late admission");
 			room.tasks.get(0).run();
-			check(encounter.getRound()==1,"Duplicate callback must not restart combat");
+			check(encounter.spendActions(encounter.getCurrentParticipant(),1),"Active placeholder combat should accept resource usage");
+			room.tasks.get(0).run();
+			check(encounter.getRound()==1 && encounter.getCurrentParticipant().getActionsRemaining()==2,
+				"Duplicate callback must not restart combat or refill actions");
 			room.manager.completeEncounter(encounter);
 			room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.BLOCKED,"Fixture blocker"));
 			check(room.manager.startEncounter(alice.getMob(),guard),"Room can host another setup");
 			final GeneralEncounter next=(GeneralEncounter)room.manager.getEncounter();
-			// With everyone present, the window is skipped; use default blocker to test cancellation.
+			// With everyone present, the window is skipped; an explicit blocker permits cancellation.
 			check(room.manager.getSetupStatus()==EncounterSetup.Status.BLOCKED,"All present skips the joining countdown");
 			check(room.manager.cancelSetup(next),"Pending setup can be cancelled");
 			room.tasks.get(0).run();
-			check(room.manager.getEncounter()!=encounter,"Stale callback cannot reclaim old encounter");
+			check(room.manager.getEncounter()==null,"Stale callback cannot reclaim cancelled encounter");
+			room.manager.setSetupFinalizer(new EncounterSetupStubs());
+			check(room.manager.startEncounter(alice.getMob(),guard),"Default setup should reopen after cancellation");
+			final GeneralEncounter immediate=(GeneralEncounter)room.manager.getEncounter();
+			check(immediate.getState()==GeneralEncounter.State.ACTIVE && immediate.getRound()==1,
+				"All-present placeholder encounters should activate immediately");
+			check(room.manager.completeEncounter(immediate),"Immediate placeholder encounter should clean up normally");
 		}
 		finally { guard.destroy(); room.destroy(); hall.destroy(); area.destroy(); }
 	}

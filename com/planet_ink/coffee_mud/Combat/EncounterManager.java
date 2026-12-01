@@ -438,7 +438,8 @@ public class EncounterManager
 	 * Installs the provider responsible for placement and initiative prerequisites.
 	 * Installation does not retry or reopen setup. After a BLOCKED result, the owner
 	 * must call finishSetup explicitly once the provider is available. The default
-	 * provider blocks rather than pretending insertion order is rolled initiative.
+	 * temporary provider permits activation with enrollment order and no tactical
+	 * placement; it does not claim that initiative was rolled.
 	 * @param finalizer non-null setup prerequisite provider
 	 */
 	public synchronized void setSetupFinalizer(final EncounterSetup.Finalizer finalizer)
@@ -486,7 +487,17 @@ public class EncounterManager
 		final EncounterSetup.Result result=Objects.requireNonNull(setupFinalizer.finish(current),"setup result");
 		setup.record(result);
 		if(result.status==EncounterSetup.Status.READY)
-			return current.activate();
+		{
+			if(!current.activate())
+				return false;
+			// Only announce after the successful transition; retries cannot repeat it.
+			final EncounterParticipant first=current.getCurrentParticipant();
+			for(final EncounterParticipant participant : current.getParticipants())
+				if(!participant.getMob().isMonster())
+					participant.getMob().tell("Encounter combat begins. Round 1."
+						+(first==null?"":" It is "+first.getMob().Name()+"'s turn."));
+			return true;
+		}
 		for(final EncounterParticipant participant : current.getParticipants())
 			if(!participant.getMob().isMonster())
 				participant.getMob().tell("Encounter setup "+result.status.toString().toLowerCase()+": "+result.reason);
