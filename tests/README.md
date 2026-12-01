@@ -74,3 +74,70 @@ The stress test needs more than the default 30-second per-test deadline. Group r
 `test-coffeemud.yaml` runs a launcher-check job and six independent matrix jobs for party, encounter, core, integration, randomized, and stress checks on pushes to `master`, pull requests, and manual runs. Feature-branch pushes rely on their pull request run, avoiding duplicate push and PR checks; branches without an open PR can be tested manually. All jobs use Windows and Python 3.13; the Java suites use JDK 17. Core also verifies the Java harness contracts and standalone party fixtures. Matrix fail-fast is disabled so a failure in one suite does not cancel the others. Each suite uploads its own logs and XML results even after a failed test step, retained for seven days. This workflow is separate from the existing distribution/release workflow.
 
 To add coverage, write a `StdTest` with a `getTestGroups()` category and add your assertions to `doTest`. Existing tests remain available through `TEST <group>` in-game. Keep socket login, reconnect, and client rendering checks separate from this programmatic test context.
+
+## Encounter command service
+
+Player encounter commands use `EncounterLibrary` through `CMLib.encounters()`.
+`CMEncounters` coordinates access to the current room's manager; the manager and
+`GeneralEncounter` retain lifecycle and turn state. The library does not create a
+second encounter store or maintain an authoritative cross-room enrollment index.
+
+`ENDTURN` submits an `EndTurnAction` through that library. The library creates an
+`ActionRequest` identifying the encounter, participant, and action. `ActionResolver`
+runs the shared lifecycle immediately under the manager and encounter locks:
+
+1. **pre_use:** validate enrollment, encounter state, turn ownership, ability to
+   act, and available actions, followed by the action's own `validate` method.
+2. **execute:** apply validated effects and consume the reported resources once.
+3. **post_use:** run the action's optional follow-up, then end or advance the turn
+   if requested or if its action budget is exhausted.
+
+`ValidationResult` provides a typed failure code and explanation. `ActionOutcome`
+reports execution success, attack/diagonal usage, and an explicit turn-end request.
+End Turn costs zero actions; shared follow-up discards the unused budget and
+advances. Existing native command costs and player feedback are preserved.
+
+Actions must not mutate turn ownership or spend resources themselves. Failed
+validation has no effects. An execution rejection must also leave state unchanged.
+Unexpected callback exceptions propagate; there is no automatic rollback of
+already-applied effects. The resolver guard is released even after an exception.
+If follow-up fails after costs were committed, an exhausted or explicitly ended
+turn is still finalized; the same request cannot replay the committed effects.
+
+Each request can be processed once, including rejected requests. Resolution is
+serialized, and nested action submissions during callbacks are rejected. This is
+not an ordered queue: no requests are retained, and a request does not capture its
+originating turn for later execution. Do not store requests for delayed replay.
+The player-facing library rejects NPC commands; the same resolver can serve
+enrolled NPCs through a future manager-owned NPC entry point.
+
+The actor check uses CoffeeMud's existing alive/awake/mobile/unbound checks;
+encounter-specific unconscious state and automatic turn skipping remain future
+work. Only End Turn has a production action implementation. Missing grid, preset,
+or combat-math integrations must be reported by action validation before effects
+or resource consumption, rather than returning simulated success.
+
+`EncounterCommandTest` runs the registered command in a host with real player
+fixtures. It checks library discovery, room-scoped lookup, argument errors,
+resource preservation on rejection, voluntary turn progression, rescue pause,
+and completion. It belongs to `encounter` and `exec_integration`.
+
+`EncounterActionTest` exercises shared prerequisite rejection, lifecycle ordering,
+zero-cost actions, exhausted budgets, completion during follow-up, request replay,
+nested callbacks, exception propagation, and concurrent spending. It also belongs
+to `encounter` and `exec_integration`.
+
+The ordered queue, originating-turn identity, timeouts, automatic turn notifications,
+other combat actions, and cross-room enrollment tracking remain separate work.
+
+`EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. See [encounter setup](../docs/encounter-setup.md) for missing provider boundaries.
+
+`EncounterStrikeTest` covers registered STRIKE command submission, target/phase/position rejection without effects, one-use damage, action and attack accounting, exhaustion advancement, zero-HP clamping and isolation from native combat.
+
+`EncounterNpcTurnTest` uses captured scheduler callbacks to verify consecutive NPC turns, shared Strike/resource accounting, deterministic targeting, legal-action fallback, incapacitated/downed NPC skips, pause/resume and replacement invalidation, duplicate/previous-round callbacks and an all-players-down pause.
+
+`EncounterVictoryTest` walks through NPC-caused player knockout and ally victory, verifying movement/wake/action restrictions, informational access, native HP-regeneration isolation, one-HP recovery, conscious-player HP preservation, unchanged party/terrain/exits, defeated-NPC persistence during the server run, stale work invalidation and a subsequent encounter.
+
+`EncounterDefeatTest` covers NPC-caused party defeat, shared entrance relocation at one HP, full-HP/original-room reset of only admitted enemies, preservation of earlier clears/outside teammates/terrain/party, duplicate/stale work, retrying a missing entrance, and retaining a rescue pause while an eligible outsider remains.
+
+`EncounterRescueTest` uses real party movement and an injected clock/scheduler to verify fixed rescue notifications/deadlines, success at 14.999 seconds, rejection at 15 seconds, KO/order preservation and next-round resume, disabled ordinary late joining, early/duplicate/stale timers, repeated rescue windows, expiry defeat and an expired admission window remaining closed while defeat recovery is blocked.
