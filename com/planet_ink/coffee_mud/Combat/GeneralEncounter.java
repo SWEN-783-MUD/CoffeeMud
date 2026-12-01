@@ -6,7 +6,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * An unstructured combat encounter initialized with its starting participants.
+ * Owns enrollment snapshots, combat phase, round order and per-turn resources.
+ * Participant order is supplied by setup; this class does not roll initiative,
+ * perform placement, admit late joiners or choose NPC actions. New participants
+ * can only be appended while pending, under the manager's admission policy.
+ *
+ * <p>Combat mutations synchronize on this encounter. Phase and membership are
+ * volatile so party restriction checks can read them without reversing lock
+ * order. A registered action acquires the manager before this monitor.</p>
  * Lifecycle methods are public to support CoffeeMud's separate class loaders.
  * For registered encounters, callers should use {@link EncounterManager}'s
  * lifecycle methods so room ownership checks and completion cleanup run together.
@@ -26,11 +33,15 @@ public class GeneralEncounter implements Encounter
 		COMPLETED
 	}
 
+	/** Copy-on-write membership keeps lock-free restriction reads safe. */
 	private volatile List<EncounterParticipant> participants;
 	/** Phase reads must be safe while the party library holds its character lock. */
 	private volatile State state=State.PENDING;
+	/** Zero during setup; activation starts at one, and wrapping increments it. */
 	private int round=0;
+	/** Index into supplied turn order; -1 means no participant has an active turn. */
 	private int currentParticipantIndex=-1;
+	/** Separate from the reentrant monitor: rejects nested action submissions. */
 	private boolean resolvingAction;
 
 	/**
@@ -47,7 +58,15 @@ public class GeneralEncounter implements Encounter
 		participants=Collections.unmodifiableList(copy);
 	}
 
-	/** Adds a unique participant during setup, publishing a new immutable snapshot. */
+	/**
+	 * Publishes a new immutable enrollment snapshot during pending setup.
+	 * Duplicate MOB identities are rejected, preserving the original approach wrapper.
+	 * The room manager must additionally enforce joining eligibility and the deadline;
+	 * this low-level method only checks phase and duplicate membership.
+	 * @param participant new wrapper containing the accepted arrival snapshot
+	 * @return whether the participant was appended
+	 * @throws NullPointerException if participant is null
+	 */
 	public synchronized boolean addPendingParticipant(final EncounterParticipant participant)
 	{
 		Objects.requireNonNull(participant,"participant");
@@ -143,9 +162,16 @@ public class GeneralEncounter implements Encounter
 	}
 
 	/**
-	 * Resolver resource debit, including free actions, without turn advancement.
-	 * Public for CoffeeMud's separate class loaders; ordinary callers use the
-	 * encounter library so validation and action follow-up cannot be bypassed.
+	 * Debits validated usage without advancing the turn, including zero-cost actions.
+	 * The resolver uses this between execution and post-use so callbacks can inspect
+	 * committed usage before another participant receives a turn. Native MOB action
+	 * credits are unrelated to this encounter-owned budget. Public visibility serves
+	 * CoffeeMUD's separate class loaders, not permission to bypass action validation.
+	 * @param participant current participant identity
+	 * @param cost nonnegative number of actions to debit
+	 * @param attack whether this execution counts as one attack
+	 * @param diagonalSteps nonnegative actual diagonal movement usage
+	 * @return false without mutation when identity, phase or usage is invalid
 	 */
 	public synchronized boolean consumeActions(final EncounterParticipant participant, final int cost,
 			final boolean attack, final int diagonalSteps)
@@ -157,7 +183,13 @@ public class GeneralEncounter implements Encounter
 		return true;
 	}
 
-	/** Resolver-only guard against nested resolution through message callbacks. */
+	/**
+	 * Claims the encounter-wide guard against reentrant action callbacks.
+	 * Java monitors are reentrant, so synchronization alone cannot stop an action's
+	 * room-message callback from recursively submitting another action on this thread.
+	 * The resolver releases a successful claim in a finally block.
+	 * @return true if this call acquired the previously clear guard
+	 */
 	public synchronized boolean beginActionResolution()
 	{
 		if(resolvingAction)
@@ -166,7 +198,11 @@ public class GeneralEncounter implements Encounter
 		return true;
 	}
 
-	/** Releases the resolver guard even if an action callback throws. */
+	/**
+	 * Releases the resolver guard after either success, rejection or an exception.
+	 * Only the resolver that successfully began resolution should call this method;
+	 * it neither refunds resources nor rolls back already applied effects.
+	 */
 	public synchronized void finishActionResolution()
 	{
 		resolvingAction=false;
@@ -237,6 +273,13 @@ public class GeneralEncounter implements Encounter
 		return true;
 	}
 
+	/**
+	 * Returns the current published enrollment snapshot without taking a monitor.
+	 * Previously returned lists retain their membership when pending arrivals append.
+	 * The wrappers inside the list still expose mutable per-turn resource counters.
+	 * Lock-free reads are required by party restrictions under the character lock.
+	 * @return immutable membership snapshot, never null
+	 */
 	@Override
 	public List<EncounterParticipant> getParticipants()
 	{

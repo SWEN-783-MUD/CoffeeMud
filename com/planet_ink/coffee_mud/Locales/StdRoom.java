@@ -43,6 +43,11 @@ public class StdRoom implements Room
 	/** Each room owns its encounter manager, including copied rooms. */
 	private EncounterManager encounterManager=new EncounterManager(this);
 
+	/**
+	 * Returns this room's encounter owner; copied rooms receive separate managers.
+	 * Enrollment, setup deadlines and action submission use this same room slot.
+	 * @return manager bound to this room instance
+	 */
 	@Override
 	public EncounterManager getEncounterManager()
 	{
@@ -758,6 +763,10 @@ public class StdRoom implements Room
 		if(!getArea().okMessage(this,msg))
 			return false;
 		final EncounterManager manager = getEncounterManager();
+		// Enrolled players cannot use the joining countdown for movement/equipment
+		// preparation. Check ANY effect category: sourceMajor would require ALL bits.
+		// Information/chat messages remain available. Direct state-mutating commands
+		// still need their own guards if they bypass room message permission checks.
 		final com.planet_ink.coffee_mud.Combat.Encounter pendingEncounter=manager.getEncounter();
 		if(manager.restricts(msg.source())
 		&& (pendingEncounter instanceof com.planet_ink.coffee_mud.Combat.GeneralEncounter)

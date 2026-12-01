@@ -5,14 +5,36 @@ import com.planet_ink.coffee_mud.Combat.EncounterAction;
 import com.planet_ink.coffee_mud.Combat.ActionOutcome;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 
-/** Shared entry point for player commands interacting with room encounters. */
+/**
+ * Player command boundary for room-owned encounter lookup and immediate actions.
+ * Implementations recheck room ownership and enrollment before resolving effects.
+ * This service does not maintain a second registry, queue delayed actions, or
+ * select NPC behavior; those responsibilities belong to their encounter owners.
+ */
 public interface EncounterLibrary extends CMLibrary
 {
 	/** Outcome of a player's request to end their current turn. */
 	public enum EndTurnResult
 	{
-		ENDED, NOT_PLAYER, NO_ENCOUNTER, NOT_PARTICIPANT,
-		PENDING, PAUSED, COMPLETED, NOT_YOUR_TURN, UNABLE_TO_ACT,
+		/** The shared resolver ended the participant's turn. */
+		ENDED,
+		/** Only player characters may submit command requests here. */
+		NOT_PLAYER,
+		/** The actor has no matching encounter in their current room. */
+		NO_ENCOUNTER,
+		/** The room encounter does not enroll the actor. */
+		NOT_PARTICIPANT,
+		/** Setup has not activated combat yet. */
+		PENDING,
+		/** Combat is paused awaiting a rescue decision. */
+		PAUSED,
+		/** The encounter has already ended. */
+		COMPLETED,
+		/** The actor does not own the active turn. */
+		NOT_YOUR_TURN,
+		/** The actor fails native ability-to-act prerequisites. */
+		UNABLE_TO_ACT,
+		/** A callback attempted another submission during action resolution. */
 		RESOLUTION_IN_PROGRESS
 	}
 

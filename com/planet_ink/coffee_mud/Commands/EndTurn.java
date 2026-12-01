@@ -7,17 +7,38 @@ import com.planet_ink.coffee_mud.Libraries.interfaces.EncounterLibrary;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
 
-/** Parses ENDTURN and delegates encounter rules to the shared library. */
+/**
+ * Player-facing adapter for voluntarily ending the current encounter turn.
+ * Parsing and feedback live here; shared validation, unused-action discard and
+ * advancement live in the library/resolver/encounter. No room message or legacy
+ * combat action debit is required to rotate encounter-owned turn state.
+ */
 public class EndTurn extends StdCommand
 {
 	private final String[] access=I(new String[] {"ENDTURN"});
 
+	/**
+	 * Exposes the player command keyword to CoffeeMUD's command parser.
+	 * @return registered ENDTURN keyword
+	 */
 	@Override
 	public String[] getAccessWords() { return access; }
 
-	/** Allows command fixtures to supply an isolated encounter service. */
+	/**
+	 * Obtains the shared service; fixtures may override it with an isolated service.
+	 * @return encounter library used for this command invocation
+	 */
 	protected EncounterLibrary encounters() { return CMLib.encounters(); }
 
+	/**
+	 * Validates syntax and translates shared action verdicts into player feedback.
+	 * ENDTURN is a StdCommand, not a room CMMsg. It delegates turn ownership and
+	 * resource rules to the encounter library instead of changing them directly.
+	 * @param mob character issuing the command
+	 * @param commands parsed command words, including ENDTURN
+	 * @param metaFlags engine invocation flags
+	 * @return false under the standard command completion convention
+	 */
 	@Override
 	public boolean execute(final MOB mob, final List<String> commands, final int metaFlags)
 	{
@@ -43,12 +64,29 @@ public class EndTurn extends StdCommand
 		return false;
 	}
 
+	/**
+	 * Avoids charging native exploration action credits for an encounter command.
+	 * Encounter resources are accounted for separately by the shared resolver.
+	 * @param mob character invoking the command
+	 * @param commands parsed command words
+	 * @return zero native action cost
+	 */
 	@Override
 	public double actionsCost(final MOB mob, final List<String> commands) { return 0.0; }
 
+	/**
+	 * Avoids charging the legacy combat budget for encounter turn completion.
+	 * @param mob character invoking the command
+	 * @param commands parsed command words
+	 * @return zero native combat action cost
+	 */
 	@Override
 	public double combatActionsCost(final MOB mob, final List<String> commands) { return 0.0; }
 
+	/**
+	 * Prevents ordered/follower commands from ending another character's turn.
+	 * @return false
+	 */
 	@Override
 	public boolean canBeOrdered() { return false; }
 }

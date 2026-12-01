@@ -15,10 +15,14 @@ public class EncounterParticipant
 {
 	/** The player or NPC represented by this participant. */
 	private final MOB mob;
+	/** Encounter-only budget; not synchronized with CoffeeMUD's native actions. */
 	private int actionsRemaining;
+	/** Successful activity executions classified as attacks, including misses. */
 	private int attackCount;
+	/** Actual diagonal steps across all movement activities in the current turn. */
 	private int diagonalCount;
 
+	/** Immutable arrival/activity snapshot; subsequent exploration changes cannot reroll it. */
 	private final ExplorationContext approach;
 
 	/**
@@ -64,25 +68,42 @@ public class EncounterParticipant
 		return approach;
 	}
 
-	/** @return the actions remaining in this participant's turn */
+	/**
+	 * Reads this encounter's action budget, independent of native MOB action credits.
+	 * @return unspent actions, initially zero and reset to three on beginTurn
+	 */
 	public synchronized int getActionsRemaining()
 	{
 		return actionsRemaining;
 	}
 
-	/** @return the number of attacks made during this participant's turn */
+	/**
+	 * Reads attack usage accumulated across all activities in this turn.
+	 * A legal attack increments this even when it misses; the counter supports
+	 * multiple-attack penalties when Strike is implemented.
+	 * @return attacks recorded since the most recent beginTurn
+	 */
 	public synchronized int getAttackCount()
 	{
 		return attackCount;
 	}
 
-	/** @return the diagonal steps taken during this participant's turn */
+	/**
+	 * Reads diagonal movement usage accumulated across activities in this turn.
+	 * Keeping this across Strides permits alternating diagonal distance costs;
+	 * starting another movement action must not reset it.
+	 * @return diagonal steps recorded since the most recent beginTurn
+	 */
 	public synchronized int getDiagonalCount()
 	{
 		return diagonalCount;
 	}
 
-	/** Called by the encounter when this participant's turn begins. */
+	/**
+	 * Grants three encounter actions and resets attack and diagonal usage.
+	 * Called by the encounter when assigning turn ownership, not by an action.
+	 * This does not update native MOB action credits or compute initiative.
+	 */
 	public synchronized void beginTurn()
 	{
 		actionsRemaining=3;
@@ -90,13 +111,24 @@ public class EncounterParticipant
 		diagonalCount=0;
 	}
 
-	/** Called by the encounter to discard unused turn actions. */
+	/**
+	 * Discards remaining encounter actions without resetting usage counters.
+	 * Counts remain observable until the next beginTurn; this method does not choose
+	 * the next participant. GeneralEncounter owns turn advancement.
+	 */
 	public synchronized void endTurn()
 	{
 		actionsRemaining=0;
 	}
 
-	/** Called by the encounter after validating the activity's resource request. */
+	/**
+	 * Applies a resource debit already validated by the owning encounter.
+	 * This deliberately performs no phase/ownership/budget validation; ordinary
+	 * activity callers must go through the resolver rather than this mutation hook.
+	 * @param cost validated nonnegative action debit
+	 * @param attack whether to increment attack usage once, regardless of hit or miss
+	 * @param diagonalSteps validated nonnegative actual diagonal movement usage
+	 */
 	public synchronized void spendActions(final int cost, final boolean attack, final int diagonalSteps)
 	{
 		actionsRemaining-=cost;

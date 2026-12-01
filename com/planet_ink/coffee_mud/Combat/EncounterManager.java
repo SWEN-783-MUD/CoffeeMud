@@ -22,7 +22,14 @@ import com.planet_ink.coffee_mud.core.party.PartyTravel.Arrival;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
 
 /**
- * Manages the current combat encounter for a single room.
+ * Owns one room's encounter slot, admission window and setup coordination.
+ * GeneralEncounter owns combat state and turn resources; this manager connects
+ * it to live party rosters, completed travel, scheduling and room ownership.
+ *
+ * <p>Mutations acquire this monitor before the party character lock or encounter
+ * monitor. Party restriction reads intentionally avoid acquiring this monitor
+ * to prevent the reverse lock order. Notifications run outside party commits.
+ * Scheduled work captures setup identity rather than looking up a new owner.</p>
  */
 public class EncounterManager
 {
@@ -31,9 +38,13 @@ public class EncounterManager
 
 	/** The room's current encounter. Writes use this manager's lock. */
 	private volatile Encounter encounter;
+	/** Monotonic milliseconds, shared by admission and deadline callbacks. */
 	private final LongSupplier clock;
+	/** Engine scheduling boundary; tests capture callbacks instead of sleeping. */
 	private final BiConsumer<Runnable,Long> scheduler;
+	/** Managed setup for the current slot, accessed under this manager's monitor. */
 	private EncounterSetup setup;
+	/** Explicit stub until placement/initiative integration supplies a provider. */
 	private EncounterSetup.Finalizer setupFinalizer=current -> new EncounterSetup.Result(
 		EncounterSetup.Status.BLOCKED,"Starting placement and initiative providers are not implemented.");
 
@@ -44,9 +55,9 @@ public class EncounterManager
 	private final Set<Completed> checkedEntries = Collections.newSetFromMap(new WeakHashMap<Completed, Boolean>());
 
 	/**
-	 * Creates an encounter manager for the given room.
-	 *
-	 * @param room the room associated with this manager
+	 * Creates a room owner using the engine scheduler and a monotonic millisecond clock.
+	 * Elapsed-time deadlines intentionally do not use wall-clock time, which can jump.
+	 * @param room room whose encounter slot this manager owns
 	 * @throws NullPointerException if room is null
 	 */
 	public EncounterManager(final Room room)
@@ -55,7 +66,15 @@ public class EncounterManager
 			(task,delay) -> CMLib.threads().scheduleRunnable(task,delay.longValue()));
 	}
 
-	/** Clock and scheduler injection keeps deadline tests deterministic. */
+	/**
+	 * Creates a manager with replaceable time and scheduling dependencies.
+	 * The clock must be monotonic and report milliseconds. The scheduler receives a
+	 * delay in milliseconds; tests can capture callbacks and advance time explicitly.
+	 * @param room room whose encounter slot this manager owns
+	 * @param clock monotonic millisecond time source
+	 * @param scheduler callback scheduler accepting a task and relative delay
+	 * @throws NullPointerException if any dependency is null
+	 */
 	public EncounterManager(final Room room, final LongSupplier clock,
 			final BiConsumer<Runnable,Long> scheduler)
 	{
@@ -65,9 +84,8 @@ public class EncounterManager
 	}
 
 	/**
-	 * Returns the room associated with this manager.
-	 *
-	 * @return the associated room
+	 * Returns the room whose enrollment and lifecycle this manager coordinates.
+	 * @return associated room, never null
 	 */
 	public Room getRoom()
 	{
@@ -75,7 +93,10 @@ public class EncounterManager
 	}
 
 	/**
-	 * @return whether the room is in the area selected by coffeemud.encounterArea
+	 * Checks the opt-in area-name system property for this room.
+	 * An unset property leaves legacy combat in place. Area-name matching is a
+	 * bootstrap configuration mechanism, not a dungeon instance identifier.
+	 * @return whether coffeemud.encounterArea matches the room's area name
 	 */
 	public boolean isEnabled()
 	{
@@ -85,7 +106,12 @@ public class EncounterManager
 	}
 
 	/**
-	 * Checks whether the player can open an encounter against the NPC.
+	 * Checks opening prerequisites without registering or reserving an encounter.
+	 * Coordinated party movement must finish first so admission sees the completed
+	 * travel report. Opening rechecks these conditions before making any change.
+	 * @param player player attempting to initiate combat
+	 * @param target hostile NPC being targeted
+	 * @return whether opening is currently permitted
 	 */
 	public synchronized boolean canStartEncounter(final MOB player, final MOB target)
 	{
@@ -93,6 +119,14 @@ public class EncounterManager
 	}
 
 	// Call with the encounter manager lock held.
+	/**
+	 * Checks room ownership, opt-in mode, placement, native combat and attack eligibility.
+	 * Callers hold the manager monitor. This excludes the in-progress travel check
+	 * because completed-travel initiation runs at the movement handoff boundary.
+	 * @param player prospective player opener
+	 * @param target prospective hostile NPC
+	 * @return whether the room can accept this opening at the current instant
+	 */
 	private boolean canOpen(final MOB player, final MOB target)
 	{
 		return (encounter==null)
@@ -113,9 +147,13 @@ public class EncounterManager
 	}
 
 	/**
-	 * Registers a pending encounter after rechecking the opening request.
-	 *
-	 * @return whether a new encounter was registered
+	 * Registers a manual opening and starts managed setup after party admission commits.
+	 * The party character lock makes roster and approach snapshots consistent with
+	 * party commands. Notifications and scheduling run after releasing that lock.
+	 * The opening is a setup trigger; this method applies no attack damage.
+	 * @param player player opening the encounter
+	 * @param target hostile NPC admitted with the player
+	 * @return whether a new pending encounter was registered
 	 */
 	public synchronized boolean startEncounter(final MOB player, final MOB target)
 	{
@@ -140,6 +178,16 @@ public class EncounterManager
 	// Called under the manager and party character locks. Preserve roster order and
 	// the snapshots of any arrivals already enrolled. A rejected arrival must not
 	// be admitted through the present-member lookup instead.
+	/**
+	 * Appends eligible teammates already in the room, preserving roster order.
+	 * Existing wrappers retain their original approach snapshots. Rejected arrivals
+	 * are excluded so a stale travel report cannot be admitted by the room lookup.
+	 * Callers hold both manager and party character locks.
+	 * @param participants mutable initial enrollment list
+	 * @param opener player whose live party roster supplies candidates
+	 * @param parties party service owning roster and exploration state
+	 * @param rejectedArrivals players whose arrival snapshots failed validation
+	 */
 	private void addPresentPartyMembers(final List<EncounterParticipant> participants,
 			final MOB opener, final PartyLibrary parties, final Set<MOB> rejectedArrivals)
 	{
@@ -155,6 +203,12 @@ public class EncounterManager
 	}
 
 	// Do not recursively stop followers who are outside this encounter.
+	/**
+	 * Clears native victim links for enrolled actors and their reciprocal opponents.
+	 * This deliberately avoids recursive follower cleanup, which could stop actors
+	 * outside the new encounter. It does not resolve tactical damage or turn order.
+	 * @param participants actors whose native combat links must be cleared
+	 */
 	private void stopNativeCombat(final List<EncounterParticipant> participants)
 	{
 		for(final EncounterParticipant participant : participants)
@@ -168,10 +222,10 @@ public class EncounterManager
 	}
 
 	/**
-	 * Installs the room owner's entry rule. The rule receives a finished movement
-	 * report and returns the NPC that would start an encounter, or null.
-	 *
-	 * @param trigger the encounter rule, or null to use only manual initiation
+	 * Installs the optional room rule selecting a hostile NPC after completed travel.
+	 * No production detection policy is supplied by this manager. Passing null
+	 * retains manual initiation only; joining an existing setup needs no entry rule.
+	 * @param trigger completed-movement rule returning a hostile NPC, or null
 	 */
 	public synchronized void setEntryTrigger(final Function<Completed, MOB> trigger)
 	{
@@ -179,10 +233,12 @@ public class EncounterManager
 	}
 
 	/**
-	 * Gives the entry rule one chance to react to a completed move.
-	 * Runs room checks outside the manager lock and rechecks placement before opening.
-	 *
-	 * @param batch the successful arrivals and failed branches
+	 * Processes a finished movement batch for admission or new encounter initiation.
+	 * Existing setup admits current party arrivals only before its fixed deadline.
+	 * Otherwise the optional trigger gets one chance per batch. Room permission
+	 * checks run outside the manager lock; placement and session state are rechecked
+	 * under manager and party locks before enrollment commits.
+	 * @param batch completed traversal with accepted arrivals and failed branches
 	 */
 	public void onPartyTravelCompleted(final Completed batch)
 	{
@@ -237,11 +293,12 @@ public class EncounterManager
 	}
 
 	/**
-	 * Checks whether the room's encounter currently restricts this participant.
-	 * Party commands use this without taking the manager lock.
-	 *
-	 * @param player the character entering the command
-	 * @return whether the character is enrolled in a pending or ongoing encounter
+	 * Checks enrollment without acquiring the manager monitor.
+	 * Party code calls this while holding its character lock; taking the manager
+	 * lock here would invert the manager-to-party lock order used by admission.
+	 * Volatile encounter/state and immutable membership snapshots support the read.
+	 * @param player character whose encounter restriction is being checked
+	 * @return whether the character belongs to a noncompleted room encounter
 	 */
 	public boolean restricts(final MOB player)
 	{
@@ -258,11 +315,11 @@ public class EncounterManager
 	}
 
 	/**
-	 * Finds online teammates outside the current encounter using the live rosters.
-	 * The encounter owner can use this when deciding whom to notify.
-	 *
-	 * @param current the encounter requesting candidates
-	 * @return a snapshot of candidates, without granting encounter admission
+	 * Collects online teammates not enrolled in this room's current encounter.
+	 * This is a candidate snapshot from live rosters, not an admission grant or a
+	 * proximity/instance check. Setup applies its own nearby eligibility policy.
+	 * @param current encounter requesting candidates; stale owners receive none
+	 * @return unmodifiable candidate snapshot, possibly empty
 	 */
 	public List<MOB> outsidePartyMembers(final Encounter current)
 	{
@@ -283,6 +340,14 @@ public class EncounterManager
 
 	// Area identity is the current instance boundary; adjacent rooms are the
 	// initial notification proximity policy. Replace when instance IDs exist.
+	/**
+	 * Applies the initial nearby-teammate notification policy.
+	 * A living player must occupy an adjacent room in the same Area object. Area
+	 * identity temporarily stands in for instance identity; authoring an actual
+	 * dungeon instance boundary remains a separate integration task.
+	 * @param player online outside teammate to consider
+	 * @return whether this teammate warrants a joining window
+	 */
 	private boolean eligibleOutside(final MOB player)
 	{
 		final Room location=player.location();
@@ -295,6 +360,13 @@ public class EncounterManager
 		return false;
 	}
 
+	/**
+	 * Creates the one fixed admission deadline and announces the joining window.
+	 * Callers hold the manager lock after committing initial membership. With no
+	 * nearby outsiders, or a zero duration, admission closes immediately. Otherwise
+	 * one engine callback closes it when due; arrivals never restart the countdown.
+	 * @param current newly registered encounter whose setup this manager now owns
+	 */
 	private void beginSetup(final GeneralEncounter current)
 	{
 		final List<MOB> invited=new ArrayList<MOB>();
@@ -302,6 +374,7 @@ public class EncounterManager
 			if(eligibleOutside(candidate))
 				invited.add(candidate);
 		final long duration=Math.max(0L,Integer.getInteger("coffeemud.encounterJoinSeconds",15).longValue())*1000L;
+		// No outsiders means no countdown, but finalization must still pass its checks.
 		setup=new EncounterSetup(current,clock.getAsLong()+(invited.isEmpty()?0L:duration));
 		for(final MOB candidate : invited)
 			candidate.tell("Your party has started an encounter nearby. Join within "+(duration/1000L)+" seconds; late joining is disabled.");
@@ -316,6 +389,12 @@ public class EncounterManager
 			scheduler.accept(() -> expireSetup(expected),Long.valueOf(duration));
 	}
 
+	/**
+	 * Handles a scheduled close only while the original setup still owns the slot.
+	 * Cancellation or replacement makes old callbacks harmless. An early callback
+	 * reschedules only the remaining duration, preserving the original deadline.
+	 * @param expected setup identity captured when scheduling the callback
+	 */
 	private synchronized void expireSetup(final EncounterSetup expected)
 	{
 		if(setup!=expected || encounter!=expected.encounter || expected.isClosed())
@@ -327,6 +406,14 @@ public class EncounterManager
 			finishSetup(expected.encounter);
 	}
 
+	/**
+	 * Admits current teammates from completed movement before the fixed deadline.
+	 * The manager monitor is already held; the party character lock protects session,
+	 * position-revision and roster checks. Deadline checks occur again inside that
+	 * commit, so waiting for the party lock cannot extend admission. There is no
+	 * late-join queue or next-round admission path in this implementation.
+	 * @param batch finished traversal into this manager's room
+	 */
 	private void admitArrivals(final Completed batch)
 	{
 		if(setup==null || setup.encounter!=encounter || !setup.accepts(clock.getAsLong())
@@ -345,29 +432,54 @@ public class EncounterManager
 		});
 	}
 
-	/** Installs a placement/initiative provider. Retry explicitly after a blocked result. */
+	/**
+	 * Installs the provider responsible for placement and initiative prerequisites.
+	 * Installation does not retry or reopen setup. After a BLOCKED result, the owner
+	 * must call finishSetup explicitly once the provider is available. The default
+	 * provider blocks rather than pretending insertion order is rolled initiative.
+	 * @param finalizer non-null setup prerequisite provider
+	 */
 	public synchronized void setSetupFinalizer(final EncounterSetup.Finalizer finalizer)
 	{
 		setupFinalizer=Objects.requireNonNull(finalizer,"finalizer");
 	}
 
+	/**
+	 * Reports managed setup independently of the encounter's combat lifecycle.
+	 * READY describes completed setup; it does not mean the encounter has completed.
+	 * @return current setup status, or null for an unmanaged/empty room slot
+	 */
 	public synchronized EncounterSetup.Status getSetupStatus()
 	{
 		return setup==null?null:setup.getStatus();
 	}
 
+	/**
+	 * Returns the latest finalizer explanation, or the pre-finalization placeholder.
+	 * Use getSetupStatus to distinguish an open joining window from a blocked result.
+	 * @return setup explanation, or a message indicating no managed setup
+	 */
 	public synchronized String getSetupReason()
 	{
 		return setup==null?"No managed setup":setup.getReason();
 	}
 
-	/** Closes admission once due, then finalizes or explicitly retries blocked setup. */
+	/**
+	 * Closes due admission, finalizes prerequisites, and activates only a READY result.
+	 * A BLOCKED setup may be explicitly retried, but admission remains closed.
+	 * FAILED setup requires cancellation rather than retry. Calling early, using a
+	 * stale owner, or repeating after activation has no lifecycle effect. The provider
+	 * runs under the manager monitor and must not activate or alter membership.
+	 * @param current encounter whose managed setup should finish
+	 * @return whether this call activated round one
+	 */
 	public synchronized boolean finishSetup(final GeneralEncounter current)
 	{
 		if(setup==null || setup.encounter!=current || encounter!=current
 		|| current.getState()!=GeneralEncounter.State.PENDING
 		|| clock.getAsLong()<setup.deadline || setup.getStatus()==EncounterSetup.Status.FAILED)
 			return false;
+		// Closure precedes the provider: a blocked retry can never reopen admission.
 		setup.close();
 		final EncounterSetup.Result result=Objects.requireNonNull(setupFinalizer.finish(current),"setup result");
 		setup.record(result);
@@ -379,7 +491,14 @@ public class EncounterManager
 		return false;
 	}
 
-	/** Explicit cleanup for pending setup that cannot be completed. */
+	/**
+	 * Releases a pending managed encounter that cannot finish setup.
+	 * Exploration activities reset under the party character lock before restrictions
+	 * are removed. Captured deadline callbacks become stale and cannot reclaim it.
+	 * This is an owner API; it does not implement a player cancellation command.
+	 * @param current pending encounter owned by this manager
+	 * @return whether the pending room slot was released
+	 */
 	public synchronized boolean cancelSetup(final GeneralEncounter current)
 	{
 		if(encounter!=current || setup==null || setup.encounter!=current
@@ -395,10 +514,11 @@ public class EncounterManager
 	}
 
 	/**
-	 * Activates this room's pending encounter.
-	 *
-	 * @param current the encounter that has finished setup
-	 * @return whether the room activated it
+	 * Activates through managed setup when present, preserving its deadline and provider checks.
+	 * Low-level registrations made with trySetEncounter have no managed setup and
+	 * retain direct activation for owners/fixtures supplying their own prerequisites.
+	 * @param current encounter whose setup is ready for activation
+	 * @return whether the encounter entered ACTIVE at round one
 	 */
 	public synchronized boolean activateEncounter(final GeneralEncounter current)
 	{
@@ -408,10 +528,10 @@ public class EncounterManager
 	}
 
 	/**
-	 * Pauses this room's active encounter. Rescue eligibility and deadlines are
-	 * supplied by the encounter policy; this transition does not admit a rescuer.
-	 * @param current the encounter awaiting rescue
-	 * @return whether the room paused it
+	 * Pauses the owned active encounter without admitting or scheduling a rescuer.
+	 * Eligibility and rescue deadlines belong to a future rescue policy.
+	 * @param current active encounter being paused
+	 * @return whether this room transitioned it to AWAITING_RESCUE
 	 */
 	public synchronized boolean awaitRescue(final GeneralEncounter current)
 	{
@@ -419,9 +539,11 @@ public class EncounterManager
 	}
 
 	/**
-	 * Resumes this room's encounter after its owner has accepted a rescue.
-	 * @param current the encounter to resume
-	 * @return whether the room resumed it
+	 * Resumes the owned encounter after an external rescue decision.
+	 * This transition preserves the current round, participant and resources; full
+	 * next-round rescuer placement/admission is not implemented by this method.
+	 * @param current paused encounter being resumed
+	 * @return whether the encounter transitioned back to ACTIVE
 	 */
 	public synchronized boolean resumeEncounter(final GeneralEncounter current)
 	{
@@ -429,11 +551,12 @@ public class EncounterManager
 	}
 
 	/**
-	 * Closes this room's active or awaiting-rescue encounter and resets its
-	 * participants' activities.
-	 *
-	 * @param current the encounter that has finished
-	 * @return whether the room completed it
+	 * Completes the owned active or paused encounter and releases its room slot.
+	 * Activities reset before enrollment restrictions disappear, under the party
+	 * character lock. Completion discards remaining turn actions; outcome-specific
+	 * healing, relocation and NPC reset are separate policies.
+	 * @param current encounter whose combat lifecycle has finished
+	 * @return whether completion and slot cleanup committed
 	 */
 	public synchronized boolean completeEncounter(final GeneralEncounter current)
 	{
@@ -455,7 +578,10 @@ public class EncounterManager
 	}
 
 	/**
-	 * @return the current encounter, or null if the room has none
+	 * Reads the current room slot without taking the manager monitor.
+	 * This is an observation, not an ownership reservation; mutations must recheck
+	 * identity under the manager lock.
+	 * @return currently registered encounter, or null
 	 */
 	public Encounter getEncounter()
 	{
@@ -463,10 +589,11 @@ public class EncounterManager
 	}
 
 	/**
-	 * Registers an encounter if the room's slot is empty.
-	 *
-	 * @param newEncounter the encounter to register
-	 * @return true if the encounter was registered
+	 * Registers an encounter in an empty slot without starting managed setup.
+	 * This low-level hook is for owners/fixtures that coordinate setup themselves.
+	 * Production opening paths use startEncounter or completed-travel initiation.
+	 * @param newEncounter encounter to register
+	 * @return whether the empty slot accepted this encounter
 	 * @throws NullPointerException if newEncounter is null
 	 */
 	public synchronized boolean trySetEncounter(final Encounter newEncounter)
@@ -481,10 +608,11 @@ public class EncounterManager
 	}
 
 	/**
-	 * Clears the slot only if it still holds the given encounter.
-	 *
-	 * @param finishedEncounter the encounter to clear
-	 * @return true if the encounter was cleared
+	 * Clears a slot by identity without performing combat completion or activity reset.
+	 * Use completeEncounter for normal combat cleanup or cancelSetup for pending
+	 * managed setup. Stale callers cannot clear a replacement encounter.
+	 * @param finishedEncounter exact registered encounter to remove
+	 * @return whether the slot matched and was cleared
 	 * @throws NullPointerException if finishedEncounter is null
 	 */
 	public synchronized boolean clearEncounter(final Encounter finishedEncounter)
