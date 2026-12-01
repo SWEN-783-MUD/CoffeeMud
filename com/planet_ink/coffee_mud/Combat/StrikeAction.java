@@ -5,11 +5,12 @@ import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
 
 /**
- * One-action prototype melee Strike against an enrolled NPC.
+ * One-action prototype melee Strike against an enrolled opposing participant.
  * The shared resolver owns actor/turn checks, action debit, attack counting and
  * exhaustion advancement, just as it does for EndTurnAction. This action owns
  * target checks and HP effects, with explicit temporary position/damage rules.
- * Native attacks, death, XP, loot and encounter victory are not triggered here.
+ * Prototype sides are players versus NPCs, allowing this same action to serve
+ * the NPC policy. Native attacks, death, XP, loot and victory are not triggered here.
  */
 public final class StrikeAction implements EncounterAction
 {
@@ -20,7 +21,7 @@ public final class StrikeAction implements EncounterAction
 
 	/**
 	 * Captures a target using the default prototype position and damage rules.
-	 * @param target intended NPC; null is rejected during validation
+	 * @param target intended opponent; null is rejected during validation
 	 */
 	public StrikeAction(final MOB target)
 	{
@@ -29,7 +30,7 @@ public final class StrikeAction implements EncounterAction
 
 	/**
 	 * Captures dependencies for isolated provider-contract tests.
-	 * @param target intended NPC identity
+	 * @param target intended opponent identity
 	 * @param rules non-null tactical/math boundary
 	 */
 	public StrikeAction(final MOB target, final StrikeRulesStubs rules)
@@ -56,8 +57,9 @@ public final class StrikeAction implements EncounterAction
 
 	/**
 	 * Validates target identity, enrollment, room presence and prototype reach.
-	 * Player targets are excluded until encounter teams/friendly-fire policy exists.
-	 * Zero-HP NPCs cannot be struck again while KO/victory handling is unfinished.
+	 * Prototype sides are players versus NPCs: teammates and other NPCs cannot be
+	 * struck by their own side. Replace this rule when explicit encounter factions
+	 * are available. Zero-HP targets cannot be struck again before KO integration.
 	 * @param encounter active encounter validated by the resolver
 	 * @param participant validated current attacker
 	 * @return target-specific verdict without effects or resource spending
@@ -66,8 +68,8 @@ public final class StrikeAction implements EncounterAction
 	{
 		final MOB attacker=participant.getMob();
 		final EncounterParticipant defender=targetParticipant(encounter);
-		if(target==null || target==attacker || !target.isMonster() || defender==null)
-			return reject("Choose an NPC participating in this encounter.");
+		if(target==null || target==attacker || target.isMonster()==attacker.isMonster() || defender==null)
+			return reject("Choose an opposing participant in this encounter.");
 		if(target.amDestroyed() || target.amDead() || target.curState().getHitPoints()<=0)
 			return reject("That target is already down or unavailable.");
 		if(attacker.location()==null || target.location()!=attacker.location()

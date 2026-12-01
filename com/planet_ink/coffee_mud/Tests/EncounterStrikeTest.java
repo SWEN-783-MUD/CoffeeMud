@@ -32,7 +32,11 @@ public class EncounterStrikeTest extends StdTest
 	{
 		final String suffix=UUID.randomUUID().toString().substring(0,8);
 		final Area area=CMClass.getAreaType("StdArea");
-		final Room room=CMClass.getLocale("StdRoom");
+		final Room room=new com.planet_ink.coffee_mud.Locales.StdRoom()
+		{
+			private final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> { });
+			@Override public EncounterManager getEncounterManager() { return owner; }
+		};
 		final Room hall=CMClass.getLocale("StdRoom");
 		final MOB rat=CMClass.getMOB("Rat");
 		final MOB outsider=CMClass.getMOB("Rat");

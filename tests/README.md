@@ -133,3 +133,5 @@ other combat actions, and cross-room enrollment tracking remain separate work.
 `EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. See [encounter setup](../docs/encounter-setup.md) for missing provider boundaries.
 
 `EncounterStrikeTest` covers registered STRIKE command submission, target/phase/position rejection without effects, one-use damage, action and attack accounting, exhaustion advancement, zero-HP clamping and isolation from native combat.
+
+`EncounterNpcTurnTest` uses captured scheduler callbacks to verify consecutive NPC turns, shared Strike/resource accounting, deterministic targeting, legal-action fallback, incapacitated/downed NPC skips, pause/resume and replacement invalidation, duplicate/previous-round callbacks and an all-players-down pause.

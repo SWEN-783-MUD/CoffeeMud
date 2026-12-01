@@ -14,7 +14,7 @@ public class StrikeRulesStubs
 	 * before spending actions or changing HP. Same-room checks remain real in
 	 * StrikeAction; this stub bypasses only tactical reach/position checks.
 	 * @param attacker enrolled actor whose position will be queried
-	 * @param target enrolled NPC whose position will be queried
+	 * @param target enrolled opponent whose position will be queried
 	 * @return true until the tactical position provider is integrated
 	 */
 	public boolean isWithinReach(final EncounterParticipant attacker, final EncounterParticipant target)
@@ -30,7 +30,7 @@ public class StrikeRulesStubs
 	 * damage/critical damage. A miss still consumes an action and attack usage.
 	 * Do not call native postAttack, which would perform a second combat resolution.
 	 * @param attacker actor whose preset, weapon and attack count will supply math
-	 * @param target NPC whose defenses will supply math
+	 * @param target opponent whose defenses will supply math
 	 * @return one HP of damage for every accepted prototype Strike
 	 */
 	public int getDamage(final EncounterParticipant attacker, final EncounterParticipant target)

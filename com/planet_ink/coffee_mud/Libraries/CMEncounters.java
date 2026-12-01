@@ -18,8 +18,8 @@ import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 /**
  * Bridges player commands to room-owned encounters and the shared action resolver.
  * It stores no encounter registry: the actor's current room is authoritative.
- * Player submissions acquire the manager before the encounter monitor. A future
- * NPC controller may use the same resolver behind an encounter-owned entry point.
+ * Player submissions acquire the manager before the encounter monitor. The
+ * NPC controller uses the same resolver behind its manager-owned entry point.
  */
 public class CMEncounters extends StdLibrary implements EncounterLibrary
 {
@@ -136,7 +136,15 @@ public class CMEncounters extends StdLibrary implements EncounterLibrary
 				final EncounterParticipant member=participant(encounter,actor);
 				if(member==null)
 					return reject(Code.NOT_PARTICIPANT,"You are not participating in this encounter.");
-				return resolver.resolve(new ActionRequest(encounter,member,action));
+				try
+				{
+					return resolver.resolve(new ActionRequest(encounter,member,action));
+				}
+				finally
+				{
+					// The resolver has released its guard; schedule a new NPC turn if needed.
+					manager.continueTurns(encounter);
+				}
 			}
 		}
 	}

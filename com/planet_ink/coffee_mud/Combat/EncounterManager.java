@@ -44,6 +44,12 @@ public class EncounterManager
 	private final BiConsumer<Runnable,Long> scheduler;
 	/** Managed setup for the current slot, accessed under this manager's monitor. */
 	private EncounterSetup setup;
+	/** One queued/running NPC turn; identity invalidation makes old callbacks inert. */
+	private NpcTurnController npcTurn;
+	/** Prototype decisions are separate from scheduling and resource accounting. */
+	private final NpcCombatPolicy npcPolicy=new NpcCombatPolicy();
+	/** NPC and player actions use the same common prerequisite/effect pipeline. */
+	private final ActionResolver npcResolver=new ActionResolver();
 	/** Explicit stub until placement/initiative integration supplies a provider. */
 	private EncounterSetup.Finalizer setupFinalizer=new EncounterSetupStubs();
 
@@ -496,6 +502,7 @@ public class EncounterManager
 				if(!participant.getMob().isMonster())
 					participant.getMob().tell("Encounter combat begins. Round 1."
 						+(first==null?"":" It is "+first.getMob().Name()+"'s turn."));
+			continueTurns(current);
 			return true;
 		}
 		for(final EncounterParticipant participant : current.getParticipants())
@@ -522,6 +529,7 @@ public class EncounterManager
 				CMLib.parties().resetExplorationActivity(participant.getMob());
 			encounter=null;
 			setup=null;
+			npcTurn=null;
 			return true;
 		});
 	}
@@ -537,7 +545,10 @@ public class EncounterManager
 	{
 		if(setup!=null && setup.encounter==current)
 			return finishSetup(current);
-		return (current != null) && (encounter == current) && current.activate();
+		if((current==null) || (encounter!=current) || !current.activate())
+			return false;
+		continueTurns(current);
+		return true;
 	}
 
 	/**
@@ -548,7 +559,10 @@ public class EncounterManager
 	 */
 	public synchronized boolean awaitRescue(final GeneralEncounter current)
 	{
-		return (current != null) && (encounter == current) && current.awaitRescue();
+		if((current==null) || (encounter!=current) || !current.awaitRescue())
+			return false;
+		npcTurn=null;
+		return true;
 	}
 
 	/**
@@ -560,7 +574,10 @@ public class EncounterManager
 	 */
 	public synchronized boolean resumeEncounter(final GeneralEncounter current)
 	{
-		return (current != null) && (encounter == current) && current.resume();
+		if((current==null) || (encounter!=current) || !current.resume())
+			return false;
+		continueTurns(current);
+		return true;
 	}
 
 	/**
@@ -586,8 +603,140 @@ public class EncounterManager
 			current.complete();
 			encounter = null;
 			setup = null;
+			npcTurn = null;
 			return true;
 		});
+	}
+
+	/**
+	 * Continues automatic turn work after activation, resume or action resolution.
+	 * This is called after the resolver releases its reentrancy guard. Downed
+	 * participants are skipped without retaining an actionable turn. If every
+	 * player is down, pause rather than scheduling an infinite NPC-only round loop.
+	 * TODO MUD-3.10: connect that pause to rescue eligibility, deadline and defeat.
+	 * This does not yet resolve victory or implement full KO/recovery semantics.
+	 * @param current encounter that may still own this room's slot
+	 */
+	public synchronized void continueTurns(final GeneralEncounter current)
+	{
+		if(current==null || encounter!=current || current.getState()!=GeneralEncounter.State.ACTIVE)
+			return;
+		synchronized(current)
+		{
+			boolean hasPlayers=false;
+			boolean standingPlayer=false;
+			for(final EncounterParticipant member : current.getParticipants())
+				if(!member.getMob().isMonster())
+				{
+					hasPlayers=true;
+					standingPlayer|=isStanding(member);
+				}
+			if(hasPlayers && !standingPlayer)
+			{
+				awaitRescue(current);
+				for(final EncounterParticipant member : current.getParticipants())
+					if(!member.getMob().isMonster())
+						member.getMob().tell("Combat is paused: all enrolled players are down. Rescue resolution is not implemented yet.");
+				return;
+			}
+			// Bound the scan even for malformed fixtures with nobody eligible.
+			for(int count=0;count<current.getParticipants().size();count++)
+			{
+				final EncounterParticipant actor=current.getCurrentParticipant();
+				if(actor==null || isStanding(actor))
+					break;
+				current.endTurn(actor);
+			}
+			final EncounterParticipant actor=current.getCurrentParticipant();
+			if(!hasPlayers || actor==null || !actor.getMob().isMonster() || !isStanding(actor))
+			{
+				npcTurn=null;
+				return;
+			}
+			if(npcTurn!=null && npcTurn.encounter==current && npcTurn.actor==actor && npcTurn.round==current.getRound())
+				return; // One ticket per turn, even when submissions repeat.
+			npcTurn=new NpcTurnController(this,current,actor);
+			// Engine callbacks run after this command unwinds, never by recursive turn execution.
+			scheduler.accept(npcTurn,Long.valueOf(1L));
+		}
+	}
+
+	/**
+	 * Tests minimal HP/death eligibility without inventing full KO conditions.
+	 * @param member enrolled participant to inspect
+	 * @return whether the participant is present as a living, positive-HP object
+	 */
+	private boolean isStanding(final EncounterParticipant member)
+	{
+		return !member.getMob().amDestroyed() && !member.getMob().amDead()
+			&& member.getMob().curState().getHitPoints()>0;
+	}
+
+	/**
+	 * Executes at most the captured NPC's remaining actions under owner locks.
+	 * Policy decisions go through the same resolver as players. Rejection or no
+	 * progress ends the turn rather than spinning. Incapacitated/displaced NPCs
+	 * are forcibly skipped because voluntary EndTurn validation cannot permit them.
+	 * @param task exact one-use controller ticket captured by the scheduler
+	 */
+	public synchronized void runNpcTurn(final NpcTurnController task)
+	{
+		if(npcTurn!=task || encounter!=task.encounter)
+			return;
+		final GeneralEncounter current=task.encounter;
+		synchronized(current)
+		{
+			try
+			{
+				if(current.getState()!=GeneralEncounter.State.ACTIVE
+				|| current.getCurrentParticipant()!=task.actor || current.getRound()!=task.round)
+					return;
+				// Fixed bound also protects against a future policy returning free/no-op actions.
+				for(int remaining=task.actor.getActionsRemaining();remaining>0;remaining--)
+				{
+					if(current.getState()!=GeneralEncounter.State.ACTIVE
+					|| current.getCurrentParticipant()!=task.actor || current.getRound()!=task.round)
+						break;
+					if(!isStanding(task.actor) || task.actor.getMob().location()!=room || !room.isInhabitant(task.actor.getMob()))
+						break;
+					final int before=task.actor.getActionsRemaining();
+					final ActionOutcome outcome=npcResolver.resolve(new ActionRequest(current,task.actor,npcPolicy.chooseAction(current,task.actor)));
+					if(!outcome.isSuccessful() || task.actor.getActionsRemaining()>=before)
+						break;
+					boolean targetRemains=false;
+					for(final EncounterParticipant member : current.getParticipants())
+						if(!member.getMob().isMonster() && isStanding(member))
+							targetRemains=true;
+					if(!targetRemains)
+						break;
+				}
+				if(current.getState()==GeneralEncounter.State.ACTIVE
+				&& current.getCurrentParticipant()==task.actor && current.getRound()==task.round)
+				{
+					final ActionOutcome ended=npcResolver.resolve(new ActionRequest(current,task.actor,new EndTurnAction()));
+					if(!ended.isSuccessful())
+						current.endTurn(task.actor); // Owner-driven skip, not a voluntary illegal action.
+				}
+			}
+			finally
+			{
+				// An unexpected callback error may have committed effects. Never retry
+				// that same NPC turn indefinitely; release ownership and let the error
+				// reach the engine scheduler's logger.
+				if(encounter==current && current.getState()==GeneralEncounter.State.ACTIVE
+				&& current.getCurrentParticipant()==task.actor && current.getRound()==task.round)
+					current.endTurn(task.actor);
+				if(npcTurn==task)
+					npcTurn=null;
+				continueTurns(current);
+				if(encounter==current && current.getState()==GeneralEncounter.State.ACTIVE)
+				{
+					final EncounterParticipant next=current.getCurrentParticipant();
+					if(next!=null && !next.getMob().isMonster())
+						next.getMob().tell("It is your turn. Round "+current.getRound()+".");
+				}
+			}
+		}
 	}
 
 	/**
@@ -636,6 +785,7 @@ public class EncounterManager
 		return CMLib.parties().commitEncounterChange(() -> {
 			encounter = null;
 			setup = null;
+			npcTurn = null;
 			return true;
 		});
 	}
