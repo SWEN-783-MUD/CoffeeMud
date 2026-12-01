@@ -167,6 +167,13 @@ public class HTTPForwarder implements HTTPIOHandler, Runnable
 		}
 	}
 
+	/** {@inheritDoc} */
+	@Override
+	public void close()
+	{
+		closeChannels();
+	}
+
 	@Override
 	/**
 	 * Closes the IO channel and marks this handler as closed

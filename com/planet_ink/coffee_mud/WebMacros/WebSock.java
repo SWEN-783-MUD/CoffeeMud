@@ -41,6 +41,7 @@ import java.nio.channels.Pipe;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.planet_ink.coffee_mud.core.exceptions.HTTPServerException;
 import com.planet_ink.siplet.applet.*;
@@ -82,7 +83,8 @@ public class WebSock extends StdWebMacro implements ProtocolHandler, Tickable
 	protected volatile boolean	finished	= false;
 	protected volatile int		maskPos		= 0;
 	protected volatile long		lastPing	= System.currentTimeMillis();
-	protected HTTPIOHandler		ioHandler	= null;
+	protected volatile HTTPIOHandler		ioHandler	= null;
+	private final AtomicBoolean closed = new AtomicBoolean();
 
 	protected final CoffeePipeSocket		lsock;
 	protected final CoffeePipeSocket		rsock;
@@ -181,8 +183,11 @@ public class WebSock extends StdWebMacro implements ProtocolHandler, Tickable
 		tickStatus = Tickable.STATUS_ALIVE;
 		try
 		{
-			if(isTimedOut())
+			if(closed.get() || isTimedOut())
+			{
+				closeAndWait();
 				return false;
+			}
 			if(ioHandler != null)
 			{
 				try
@@ -417,47 +422,33 @@ public class WebSock extends StdWebMacro implements ProtocolHandler, Tickable
 	@Override
 	public boolean isTimedOut()
 	{
-		final long idle = System.currentTimeMillis() - lastPing;
-		if ((idle > (30 * 1000)))
-		{
-			this.closeAndWait();
-		}
-		return false;
+		return System.currentTimeMillis() - lastPing > 30 * 1000;
 	}
 
 	@Override
 	public void closeAndWait()
 	{
+		// Closing the HTTP channel can call back into the protocol handler.
+		if(!closed.compareAndSet(false, true))
+			return;
+
 		try
 		{
-			if (lsock != null)
+			if(lsock != null)
 				lsock.close();
-			if (rsock != null)
+			if(rsock != null)
 				rsock.close();
 		}
-		catch (final IOException e)
+		catch(final IOException e)
 		{
 		}
-		HTTPIOHandler handler;
-		try
-		{
-			handler = this.ioHandler;
-		}
-		finally
-		{}
 		CMLib.threads().deleteTick(this, -1);
-		try
-		{
-			if(handler != null)
-				handler.closeAndWait();
-		}
-		catch(final Exception e)
-		{
-		}
-		finally
-		{
-			this.ioHandler = null;
-		}
+
+		// A WebSocket close frame is processed by the same HTTP request worker.
+		// Waiting for that request here would make the worker wait on itself.
+		final HTTPIOHandler handler = ioHandler;
+		if(handler != null)
+			handler.close();
 	}
 
 	protected Pair<byte[], WSPType> processTextInput(final String input) throws IOException
