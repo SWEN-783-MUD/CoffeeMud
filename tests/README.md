@@ -131,3 +131,5 @@ The ordered queue, originating-turn identity, timeouts, automatic turn notificat
 other combat actions, and cross-room enrollment tracking remain separate work.
 
 `EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. See [encounter setup](../docs/encounter-setup.md) for missing provider boundaries.
+
+`EncounterStrikeTest` covers registered STRIKE command submission, target/phase/position rejection without effects, one-use damage, action and attack accounting, exhaustion advancement, zero-HP clamping and isolation from native combat.

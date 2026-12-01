@@ -25,3 +25,9 @@ Validation: `python tests/run_tests.py --group encounter --skip-standalone` with
 - `getLateJoinRound(encounter)` returns `-1`, meaning unsupported. A future late-join policy would admit at a separate next-round boundary; it must never reopen initial admission.
 
 These numeric methods deliberately return constants without effects. The temporary `finish` returns READY to exercise the turn loop using enrollment order; the coordinates do not create a valid tactical grid. Replace this permissive provider with real prerequisite validation when placement and initiative become available. Explicit BLOCKED/FAILED providers remain supported.
+
+## Prototype Strike
+
+`STRIKE <target>` submits `StrikeAction` through the same command/library/resolver path as ENDTURN. It requires an active encounter, the actor's current turn, and a visible, physically attackable, enrolled NPC in the same room. Each accepted Strike costs one encounter action, increments attack count and deals one HP. Spending the third action advances the turn through the shared resolver. Native MOB action credits are not charged.
+
+`StrikeRulesStubs.isWithinReach` returns true and `getDamage` returns one; every valid prototype Strike hits. Their Javadocs describe future position/reach validation, attack rolls, multiple-attack penalties and damage calculations. Invalid targets and rejected position checks have no HP/resource effects. HP clamps at zero; a zero-HP NPC rejects further Strikes. This does not yet implement KO status, victory, XP, loot, encounter completion or NPC automation. HP effects are direct encounter-owned mutations; no native weapon attack/death resolution is dispatched.
