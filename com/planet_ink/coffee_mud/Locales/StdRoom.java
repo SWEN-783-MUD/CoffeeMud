@@ -758,6 +758,16 @@ public class StdRoom implements Room
 		if(!getArea().okMessage(this,msg))
 			return false;
 		final EncounterManager manager = getEncounterManager();
+		final com.planet_ink.coffee_mud.Combat.Encounter pendingEncounter=manager.getEncounter();
+		if(manager.restricts(msg.source())
+		&& (pendingEncounter instanceof com.planet_ink.coffee_mud.Combat.GeneralEncounter)
+		&& ((com.planet_ink.coffee_mud.Combat.GeneralEncounter)pendingEncounter).getState()
+			==com.planet_ink.coffee_mud.Combat.GeneralEncounter.State.PENDING
+		&& msg.sourceMajorAny(CMMsg.MASK_HANDS|CMMsg.MASK_MOVE|CMMsg.MASK_MAGIC|CMMsg.MASK_MALICIOUS))
+		{
+			msg.source().tell("Encounter setup is in progress; preparation actions are locked.");
+			return false;
+		}
 		if(msg.targetMajor(CMMsg.MASK_MALICIOUS) && (msg.target() instanceof MOB) && manager.isEnabled())
 		{
 			final MOB target = (MOB)msg.target();

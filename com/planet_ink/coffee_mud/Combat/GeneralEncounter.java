@@ -26,7 +26,7 @@ public class GeneralEncounter implements Encounter
 		COMPLETED
 	}
 
-	private final List<EncounterParticipant> participants;
+	private volatile List<EncounterParticipant> participants;
 	/** Phase reads must be safe while the party library holds its character lock. */
 	private volatile State state=State.PENDING;
 	private int round=0;
@@ -45,6 +45,21 @@ public class GeneralEncounter implements Encounter
 		for(final EncounterParticipant participant : copy)
 			Objects.requireNonNull(participant, "participant");
 		participants=Collections.unmodifiableList(copy);
+	}
+
+	/** Adds a unique participant during setup, publishing a new immutable snapshot. */
+	public synchronized boolean addPendingParticipant(final EncounterParticipant participant)
+	{
+		Objects.requireNonNull(participant,"participant");
+		if(state!=State.PENDING)
+			return false;
+		for(final EncounterParticipant existing : participants)
+			if(existing.getMob()==participant.getMob())
+				return false;
+		final List<EncounterParticipant> copy=new ArrayList<EncounterParticipant>(participants);
+		copy.add(participant);
+		participants=Collections.unmodifiableList(copy);
+		return true;
 	}
 
 	/**

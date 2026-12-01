@@ -8,6 +8,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.BiConsumer;
+import com.planet_ink.coffee_mud.core.Directions;
 
 import com.planet_ink.coffee_mud.Common.interfaces.CMMsg;
 import com.planet_ink.coffee_mud.Libraries.interfaces.PartyLibrary;
@@ -28,6 +31,11 @@ public class EncounterManager
 
 	/** The room's current encounter. Writes use this manager's lock. */
 	private volatile Encounter encounter;
+	private final LongSupplier clock;
+	private final BiConsumer<Runnable,Long> scheduler;
+	private EncounterSetup setup;
+	private EncounterSetup.Finalizer setupFinalizer=current -> new EncounterSetup.Result(
+		EncounterSetup.Status.BLOCKED,"Starting placement and initiative providers are not implemented.");
 
 	/** An optional encounter-owned rule that selects a hostile NPC after travel. */
 	private Function<Completed, MOB> entryTrigger;
@@ -43,7 +51,17 @@ public class EncounterManager
 	 */
 	public EncounterManager(final Room room)
 	{
-		this.room=Objects.requireNonNull(room, "room");
+		this(room,() -> System.nanoTime()/1000000L,
+			(task,delay) -> CMLib.threads().scheduleRunnable(task,delay.longValue()));
+	}
+
+	/** Clock and scheduler injection keeps deadline tests deterministic. */
+	public EncounterManager(final Room room, final LongSupplier clock,
+			final BiConsumer<Runnable,Long> scheduler)
+	{
+		this.room=Objects.requireNonNull(room,"room");
+		this.clock=Objects.requireNonNull(clock,"clock");
+		this.scheduler=Objects.requireNonNull(scheduler,"scheduler");
 	}
 
 	/**
@@ -102,7 +120,7 @@ public class EncounterManager
 	public synchronized boolean startEncounter(final MOB player, final MOB target)
 	{
 		final PartyLibrary parties = CMLib.parties();
-		return parties.commitEncounterChange(() -> {
+		final boolean started=parties.commitEncounterChange(() -> {
 			if(!canStartEncounter(player,target))
 				return false;
 
@@ -114,6 +132,9 @@ public class EncounterManager
 			stopNativeCombat(participants);
 			return true;
 		});
+		if(started)
+			beginSetup((GeneralEncounter)encounter);
+		return started;
 	}
 
 	// Called under the manager and party character locks. Preserve roster order and
@@ -168,6 +189,11 @@ public class EncounterManager
 		final Function<Completed, MOB> trigger;
 		synchronized(this)
 		{
+			if(batch.destination==room && encounter!=null)
+			{
+				admitArrivals(batch);
+				return;
+			}
 			if((batch.destination != room) || !isEnabled() || (entryTrigger == null)
 			|| batch.arrivals.isEmpty() || !checkedEntries.add(batch) || (encounter != null))
 				return;
@@ -184,7 +210,7 @@ public class EncounterManager
 		synchronized(this)
 		{
 			final PartyLibrary parties = CMLib.parties();
-			parties.commitEncounterChange(() -> {
+			final boolean started=parties.commitEncounterChange(() -> {
 				if(!canOpen(opener,target) || !parties.isCurrentArrival(openingArrival))
 					return false;
 
@@ -205,6 +231,8 @@ public class EncounterManager
 				stopNativeCombat(participants);
 				return true;
 			});
+			if(started)
+				beginSetup((GeneralEncounter)encounter);
 		}
 	}
 
@@ -253,6 +281,119 @@ public class EncounterManager
 		return Collections.unmodifiableList(new ArrayList<MOB>(candidates));
 	}
 
+	// Area identity is the current instance boundary; adjacent rooms are the
+	// initial notification proximity policy. Replace when instance IDs exist.
+	private boolean eligibleOutside(final MOB player)
+	{
+		final Room location=player.location();
+		if(player.isMonster() || player.amDead() || player.amDestroyed()
+		|| location==null || location.getArea()!=room.getArea())
+			return false;
+		for(int direction=0;direction<Directions.NUM_DIRECTIONS();direction++)
+			if(location.getRoomInDir(direction)==room)
+				return true;
+		return false;
+	}
+
+	private void beginSetup(final GeneralEncounter current)
+	{
+		final List<MOB> invited=new ArrayList<MOB>();
+		for(final MOB candidate : outsidePartyMembers(current))
+			if(eligibleOutside(candidate))
+				invited.add(candidate);
+		final long duration=Math.max(0L,Integer.getInteger("coffeemud.encounterJoinSeconds",15).longValue())*1000L;
+		setup=new EncounterSetup(current,clock.getAsLong()+(invited.isEmpty()?0L:duration));
+		for(final MOB candidate : invited)
+			candidate.tell("Your party has started an encounter nearby. Join within "+(duration/1000L)+" seconds; late joining is disabled.");
+		for(final EncounterParticipant participant : current.getParticipants())
+			if(!participant.getMob().isMonster())
+				participant.getMob().tell(invited.isEmpty()?"Encounter joining is closed; finishing setup.":
+					"Encounter setup: waiting "+(duration/1000L)+" seconds for nearby teammates.");
+		final EncounterSetup expected=setup;
+		if(invited.isEmpty() || duration==0L)
+			finishSetup(current);
+		else
+			scheduler.accept(() -> expireSetup(expected),Long.valueOf(duration));
+	}
+
+	private synchronized void expireSetup(final EncounterSetup expected)
+	{
+		if(setup!=expected || encounter!=expected.encounter || expected.isClosed())
+			return;
+		final long remaining=expected.deadline-clock.getAsLong();
+		if(remaining>0L)
+			scheduler.accept(() -> expireSetup(expected),Long.valueOf(remaining));
+		else
+			finishSetup(expected.encounter);
+	}
+
+	private void admitArrivals(final Completed batch)
+	{
+		if(setup==null || setup.encounter!=encounter || !setup.accepts(clock.getAsLong())
+		|| batch.source==null || batch.source.getArea()!=room.getArea())
+			return; // No late admission, even if the scheduler callback is delayed.
+		final EncounterSetup expected=setup;
+		CMLib.parties().commitEncounterChange(() -> {
+			final List<MOB> teammates=outsidePartyMembers(expected.encounter);
+			for(final Arrival arrival : batch.arrivals)
+				if(expected.accepts(clock.getAsLong()) && teammates.contains(arrival.player)
+				&& CMLib.parties().isCurrentArrival(arrival) && !arrival.player.amDead()
+				&& !arrival.player.amDestroyed())
+					expected.encounter.addPendingParticipant(new EncounterParticipant(arrival.player,arrival.exploration));
+			stopNativeCombat(expected.encounter.getParticipants());
+			return true;
+		});
+	}
+
+	/** Installs a placement/initiative provider. Retry explicitly after a blocked result. */
+	public synchronized void setSetupFinalizer(final EncounterSetup.Finalizer finalizer)
+	{
+		setupFinalizer=Objects.requireNonNull(finalizer,"finalizer");
+	}
+
+	public synchronized EncounterSetup.Status getSetupStatus()
+	{
+		return setup==null?null:setup.getStatus();
+	}
+
+	public synchronized String getSetupReason()
+	{
+		return setup==null?"No managed setup":setup.getReason();
+	}
+
+	/** Closes admission once due, then finalizes or explicitly retries blocked setup. */
+	public synchronized boolean finishSetup(final GeneralEncounter current)
+	{
+		if(setup==null || setup.encounter!=current || encounter!=current
+		|| current.getState()!=GeneralEncounter.State.PENDING
+		|| clock.getAsLong()<setup.deadline || setup.getStatus()==EncounterSetup.Status.FAILED)
+			return false;
+		setup.close();
+		final EncounterSetup.Result result=Objects.requireNonNull(setupFinalizer.finish(current),"setup result");
+		setup.record(result);
+		if(result.status==EncounterSetup.Status.READY)
+			return current.activate();
+		for(final EncounterParticipant participant : current.getParticipants())
+			if(!participant.getMob().isMonster())
+				participant.getMob().tell("Encounter setup "+result.status.toString().toLowerCase()+": "+result.reason);
+		return false;
+	}
+
+	/** Explicit cleanup for pending setup that cannot be completed. */
+	public synchronized boolean cancelSetup(final GeneralEncounter current)
+	{
+		if(encounter!=current || setup==null || setup.encounter!=current
+		|| current.getState()!=GeneralEncounter.State.PENDING)
+			return false;
+		return CMLib.parties().commitEncounterChange(() -> {
+			for(final EncounterParticipant participant : current.getParticipants())
+				CMLib.parties().resetExplorationActivity(participant.getMob());
+			encounter=null;
+			setup=null;
+			return true;
+		});
+	}
+
 	/**
 	 * Activates this room's pending encounter.
 	 *
@@ -261,6 +402,8 @@ public class EncounterManager
 	 */
 	public synchronized boolean activateEncounter(final GeneralEncounter current)
 	{
+		if(setup!=null && setup.encounter==current)
+			return finishSetup(current);
 		return (current != null) && (encounter == current) && current.activate();
 	}
 
@@ -306,6 +449,7 @@ public class EncounterManager
 				parties.resetExplorationActivity(participant.getMob());
 			current.complete();
 			encounter = null;
+			setup = null;
 			return true;
 		});
 	}
@@ -350,6 +494,7 @@ public class EncounterManager
 			return false;
 		return CMLib.parties().commitEncounterChange(() -> {
 			encounter = null;
+			setup = null;
 			return true;
 		});
 	}

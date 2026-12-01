@@ -129,3 +129,5 @@ to `encounter` and `exec_integration`.
 
 The ordered queue, originating-turn identity, timeouts, automatic turn notifications,
 other combat actions, and cross-room enrollment tracking remain separate work.
+
+`EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. See [encounter setup](../docs/encounter-setup.md) for missing provider boundaries.

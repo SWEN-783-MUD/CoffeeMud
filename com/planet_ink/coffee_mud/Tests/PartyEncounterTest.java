@@ -378,13 +378,26 @@ public class PartyEncounterTest extends StdTest
 	private static final class EntryRoom extends StdRoom
 	{
 		/** Enables this one fixture room without changing the server's encounter settings. */
-		private final EncounterManager manager = new EncounterManager(this)
+		private long setupTime;
+		private final EncounterManager manager = new EncounterManager(this,() -> setupTime,(task,delay) -> { })
 		{
 			/** {@inheritDoc} */
 			@Override
 			public boolean isEnabled()
 			{
 				return true;
+			}
+			@Override
+			public synchronized boolean activateEncounter(final GeneralEncounter current)
+			{
+				// Supply fixture-only setup prerequisites and advance the synthetic clock.
+				setupTime+=15000L;
+				setSetupFinalizer(enc -> new com.planet_ink.coffee_mud.Combat.EncounterSetup.Result(
+					com.planet_ink.coffee_mud.Combat.EncounterSetup.Status.READY,"Fixture setup"));
+				final boolean result=super.activateEncounter(current);
+				setSetupFinalizer(enc -> new com.planet_ink.coffee_mud.Combat.EncounterSetup.Result(
+					com.planet_ink.coffee_mud.Combat.EncounterSetup.Status.BLOCKED,"Fixture awaiting explicit setup"));
+				return result;
 			}
 		};
 

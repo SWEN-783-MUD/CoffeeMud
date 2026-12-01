@@ -1,0 +1,97 @@
+package com.planet_ink.coffee_mud.Tests;
+
+import java.util.ArrayList;
+import java.util.List;
+import com.planet_ink.coffee_mud.Areas.interfaces.Area;
+import com.planet_ink.coffee_mud.Combat.*;
+import com.planet_ink.coffee_mud.Locales.StdRoom;
+import com.planet_ink.coffee_mud.Locales.interfaces.Room;
+import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
+import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
+import com.planet_ink.coffee_mud.core.CMClass;
+import com.planet_ink.coffee_mud.core.Directions;
+
+/** Deterministic production-manager deadline, admission and setup-provider fixtures. */
+public class EncounterSetupTest extends StdTest
+{
+	@Override public String ID() { return "EncounterSetupTest"; }
+	@Override public String[] getTestGroups() { return new String[] {"all","encounter","exec_integration"}; }
+	@Override public String doTest(final MOB mob, final int flags, final String what, final List<String> commands)
+	{
+		try
+		{
+			run(false);
+			run(true);
+			return null;
+		}
+		catch(final Exception | AssertionError error) { return error.toString(); }
+	}
+	private static void check(final boolean value, final String reason)
+	{
+		if(!value) throw new AssertionError(reason);
+	}
+	private static final class SetupRoom extends StdRoom
+	{
+		long now;
+		final List<Runnable> tasks=new ArrayList<Runnable>();
+		final EncounterManager manager=new EncounterManager(this,() -> now,(task,delay) -> tasks.add(task))
+		{
+			@Override public boolean isEnabled() { return true; }
+		};
+		@Override public EncounterManager getEncounterManager() { return manager; }
+	}
+	private static void run(final boolean late) throws Exception
+	{
+		final Area area=CMClass.getAreaType("StdArea");
+		final SetupRoom room=new SetupRoom();
+		final Room hall=CMClass.getLocale("StdRoom");
+		room.setArea(area); hall.setArea(area);
+		hall.rawDoors()[Directions.EAST]=room;
+		hall.setRawExit(Directions.EAST,CMClass.getExit("Open"));
+		room.rawDoors()[Directions.WEST]=hall;
+		room.setRawExit(Directions.WEST,CMClass.getExit("Open"));
+		final MOB guard=CMClass.getMOB("StdMOB");
+		room.bringMobHere(guard,false);
+		try(TestPlayer alice=new TestPlayer("SetupAlice"+late,room);
+			TestPlayer bob=new TestPlayer("SetupBob"+late,hall))
+		{
+			alice.command("PARTY","CREATE");
+			final String invite=PartyInviteCommandTest.sentId(alice.command("PARTY","INVITE",bob.getMob().Name()));
+			bob.command("PARTY","ACCEPT",invite);
+			check(room.manager.startEncounter(alice.getMob(),guard),"Opening should register setup");
+			final GeneralEncounter encounter=(GeneralEncounter)room.manager.getEncounter();
+			check(room.manager.getSetupStatus()==EncounterSetup.Status.JOINING,"Adjacent teammate should get a window");
+			check(room.tasks.size()==1,"Opening should schedule exactly one deadline");
+			check(!room.manager.startEncounter(alice.getMob(),guard) && room.tasks.size()==1,"Repeated opening must not extend window");
+			check(!room.manager.finishSetup(encounter),"Cannot finish before deadline");
+			alice.command("WEST");
+			check(alice.getMob().location()==room,"Pending participants cannot leave");
+			final List<EncounterParticipant> initialSnapshot=encounter.getParticipants();
+			room.now=late?15000L:14999L;
+			bob.command("EAST");
+			check(encounter.getParticipants().size()==(late?2:3),"Admission must use strict deadline even before callback");
+			check(initialSnapshot.size()==2,"Published initial snapshot must remain immutable after enrollment");
+			final List<EncounterParticipant> snapshot=encounter.getParticipants();
+			room.now=15000L;
+			room.tasks.get(0).run();
+			check(room.manager.getSetupStatus()==EncounterSetup.Status.BLOCKED && encounter.getRound()==0,"Missing providers must block activation");
+			room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.READY,"Fixture placement and initiative supplied"));
+			check(room.manager.finishSetup(encounter) && encounter.getRound()==1,"Ready retry should activate round one");
+			check(!room.manager.finishSetup(encounter),"Repeated finalization must not grant another turn");
+			check(snapshot.size()==encounter.getParticipants().size(),"Finalization must preserve enrollment");
+			check(!encounter.addPendingParticipant(new EncounterParticipant(bob.getMob())),"Active encounters reject late admission");
+			room.tasks.get(0).run();
+			check(encounter.getRound()==1,"Duplicate callback must not restart combat");
+			room.manager.completeEncounter(encounter);
+			room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.BLOCKED,"Fixture blocker"));
+			check(room.manager.startEncounter(alice.getMob(),guard),"Room can host another setup");
+			final GeneralEncounter next=(GeneralEncounter)room.manager.getEncounter();
+			// With everyone present, the window is skipped; use default blocker to test cancellation.
+			check(room.manager.getSetupStatus()==EncounterSetup.Status.BLOCKED,"All present skips the joining countdown");
+			check(room.manager.cancelSetup(next),"Pending setup can be cancelled");
+			room.tasks.get(0).run();
+			check(room.manager.getEncounter()!=encounter,"Stale callback cannot reclaim old encounter");
+		}
+		finally { guard.destroy(); room.destroy(); hall.destroy(); area.destroy(); }
+	}
+}
