@@ -128,6 +128,8 @@ public class GuardroomEncounterTest extends StdTest
 
 		final ExplorationContext approach = CMLib.parties().explorationContext(bob.getMob());
 		final double actions = bob.getMob().actions();
+		check(bob.command("TACTICALMAP").contains("Use SURVEY"),
+			"The combat map should tell exploring players how to view the room layout");
 		final String survey = plainText(bob.command("SURVEY"));
 		check(survey.contains("Tactical survey") && survey.contains("A B C D E")
 			&& survey.contains("1  . .|. . .") && survey.contains("2  . . # . .") && survey.contains("3  . T . . .")

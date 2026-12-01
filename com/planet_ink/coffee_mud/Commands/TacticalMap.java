@@ -45,7 +45,7 @@ public class TacticalMap extends StdCommand
 		}
 
 		if(!show(mob, selected))
-			mob.tell(L("You don't have a tactical encounter map here."));
+			mob.tell(L("You don't have a tactical encounter map here. Use SURVEY to view the room layout before combat."));
 		return false;
 	}
 
