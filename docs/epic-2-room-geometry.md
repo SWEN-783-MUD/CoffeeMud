@@ -288,12 +288,13 @@ view and formatter, so other clients can continue using the text command.
 
 ## Identify participants from the tactical map
 
-The legend lists stable selectors such as `#3` and `#4`. Use
-`TACTICALMAP #3` to check that combatant's visible name and coordinate.
-Changing position or briefly disappearing from view does not change an
-identifier. A concealed, unknown or defeated selector returns the same
-unavailable message. Strike and its target selection rules belong to
-the encounter action implementation.
+The board uses `@` for you and capital letters for allies. Enemies use
+their encounter IDs as markers, with `#` added to the ID in the legend.
+Use `TACTICALMAP #3` for a visible combatant's name and coordinate or
+`STRIKE #3` to attack that opponent. Movement and visibility changes
+preserve the identifiers. A name shortcut such as `STRIKE Guard` works
+when exactly one eligible opponent matches. If multiple eligible
+opponents share a name, the command lists their IDs and tiles.
 
 The guardroom starts in Full Board unless the server is started with
 `-Dcoffeemud.tacticalLimitedSightByDefault=true`. Either setting allows
@@ -305,6 +306,9 @@ When combat rules confirm knockout, `GeneralEncounter.setUnconscious`
 updates the tactical view and allows teammates to move through the
 still-occupied tile. A teammate may never finish their move there.
 Ordinary sleep alone does not count as a knockout.
+The downed player's own panel keeps the last board they could see and
+shows whether the party is still fighting or waiting for a rescue. The
+view locks its sight mode and clears when combat ends.
 
 When combat rules confirm an enemy's defeat,
 `GeneralEncounter.releaseDefeatedEnemy` frees the tile but keeps the

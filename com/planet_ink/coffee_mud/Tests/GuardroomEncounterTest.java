@@ -541,6 +541,12 @@ public class GuardroomEncounterTest extends StdTest
 		check(originalTile.equals(encounter.positionOf(opener).orElse(null)) && encounter.getCurrentParticipant() == null,
 			"The paused encounter should keep Alice on her tile without an active turn");
 
+		final String downed = alice.command("TACTICALMAP", "FULL");
+		check(downed.contains("Unconscious | Last visible map") && downed.contains("Waiting for rescue")
+			&& downed.contains("Sight: Limited") && !downed.contains("Guard"),
+			"The knocked-out viewer should retain their limited view without revealing the hidden guard");
+		checkBrowserMap(alice, downed);
+
 		final int pausedRound = encounter.getRound();
 		final Runnable deadline = room.tasks.get(nextTask++);
 		check(bob.command("EAST").contains("Rescue succeeded"), "A teammate should be able to rescue by walking in");
@@ -552,6 +558,11 @@ public class GuardroomEncounterTest extends StdTest
 		check(bob.command("STRIDE", "A3").contains("Stride to A3")
 			&& bob.command("TACTICALMAP").contains(originalTile.label() + "] (#1) (unconscious)"),
 			"The rescuer should be able to act on the grid while the fallen player keeps their tile");
+
+		final String afterRescue = alice.command("TACTICALMAP");
+		check(afterRescue.contains("Waiting for the fight to end") && !afterRescue.contains(bob.getMob().Name()),
+			"The banner should track rescue without adding the new combatant to the frozen board");
+		checkBrowserMap(alice, afterRescue);
 
 		finish(room.getEncounterManager(), encounter);
 		check(EncounterHealth.recoverPlayer(alice.getMob()),

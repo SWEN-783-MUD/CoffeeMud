@@ -731,7 +731,7 @@ public class EncounterManager
 			for(final EncounterParticipant member : current.getParticipants())
 			{
 				final MOB mob=member.getMob();
-				EncounterHealth.recordKnockout(mob);
+				current.recordKnockout(member);
 				final boolean standing=isStanding(member);
 				if(mob.isMonster())
 				{

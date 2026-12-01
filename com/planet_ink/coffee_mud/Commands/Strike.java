@@ -20,7 +20,7 @@ public class Strike extends StdCommand
 	protected EncounterLibrary encounters() { return CMLib.encounters(); }
 
 	/**
-	 * Resolves a room target name and immediately submits an immutable target action.
+	 * Submits a target name or encounter selector for immediate resolution.
 	 * No native weapon-attack message or legacy combat action is generated.
 	 * @param mob character issuing the command
 	 * @param commands parsed words including STRIKE and a target name
@@ -31,11 +31,10 @@ public class Strike extends StdCommand
 	{
 		if(commands.size()<2)
 		{
-			mob.tell(L("Usage: STRIKE <target>"));
+			mob.tell(L("Usage: STRIKE <name | #target-id>"));
 			return false;
 		}
-		final MOB target=mob.location()==null?null:mob.location().fetchInhabitant(CMParms.combine(commands,1));
-		final ActionOutcome outcome=encounters().submit(mob,new StrikeAction(target));
+		final ActionOutcome outcome=encounters().submit(mob,StrikeAction.targeting(CMParms.combine(commands,1)));
 		if(!outcome.isSuccessful())
 			mob.tell(outcome.getValidation().getReason());
 		return false;

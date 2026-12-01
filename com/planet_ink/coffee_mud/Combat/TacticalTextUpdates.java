@@ -36,6 +36,8 @@ public final class TacticalTextUpdates
 
 		final TacticalEncounterView view = current.view;
 		final TacticalEncounterView last = before != null && current.sameEncounter(before) ? before.view : null;
+		if(view.viewerUnconscious())
+			return (last == null || !last.viewerUnconscious() || last.awaitingRescue() != view.awaitingRescue()) ? current.text() : "";
 		if(view.viewerActions().isPresent()
 		&& ((last == null) || !last.viewerActions().isPresent() || (last.round() != view.round())))
 			return current.text();

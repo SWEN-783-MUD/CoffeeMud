@@ -1,6 +1,10 @@
 package com.planet_ink.coffee_mud.Combat;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.StringJoiner;
+
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
 
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
@@ -20,6 +24,7 @@ public final class StrikeAction implements EncounterAction
 	private final MOB target;
 	/** Replaceable tactical/math boundary, currently fixed prototype rules. */
 	private final StrikeRulesStubs rules;
+	private final String targetSelector;
 
 	/**
 	 * Captures a target using the default prototype position and damage rules.
@@ -37,8 +42,117 @@ public final class StrikeAction implements EncounterAction
 	 */
 	public StrikeAction(final MOB target, final StrikeRulesStubs rules)
 	{
+		this(target, rules, "");
+	}
+
+	private StrikeAction(final MOB target, final StrikeRulesStubs rules, final String targetSelector)
+	{
 		this.target=target;
+		this.targetSelector=targetSelector;
 		this.rules=Objects.requireNonNull(rules,"rules");
+	}
+
+	/**
+	 * Creates a single Strike attempt with a name or tactical selector. The target is
+	 * resolved after the shared turn checks and under the encounter lock.
+	 * @param selection name or selector entered by the player
+	 * @return a new player Strike attempt
+	 */
+	public static EncounterAction targeting(final String selection)
+	{
+		return new SelectedStrike(selection);
+	}
+
+	private static final class SelectedStrike implements EncounterAction
+	{
+		private final String selection;
+		// A new action is created for every command. Cache the validated target for execute and post-use.
+		private StrikeAction chosen;
+
+		private SelectedStrike(final String selection)
+		{
+			this.selection = Objects.requireNonNull(selection, "selection");
+		}
+
+		@Override
+		public int getActionCost()
+		{
+			return 1;
+		}
+
+		@Override
+		public ValidationResult validate(final GeneralEncounter encounter, final EncounterParticipant actor)
+		{
+			chosen = null;
+			final MOB attacker = actor.getMob();
+			final Room room = attacker.location();
+			final boolean selector = selection.startsWith("#");
+			final TacticalEncounterView view = encounter.tacticalView(attacker, null).orElse(null);
+			if(view == null)
+			{
+				final MOB target = selector || room == null ? null : room.fetchInhabitant(selection);
+				chosen = new StrikeAction(target);
+				return chosen.validate(encounter, actor);
+			}
+
+			if(selector)
+			{
+				final Combatant target = view.visibleTarget(selection).orElse(null);
+				if(target == null)
+					return unavailable();
+				chosen = new StrikeAction(encounter.getParticipants().get(target.rosterIndex()).getMob(),
+					new StrikeRulesStubs(), target.selector());
+				return chosen.validate(encounter, actor);
+			}
+
+			if(room == null)
+				return unavailable();
+			final List<MOB> named = room.fetchInhabitants(selection);
+			final StringJoiner choices = new StringJoiner(", ");
+			int count = 0;
+			for(final Combatant target : view.combatants())
+			{
+				if(target.isViewer() || !target.occupiesTile())
+					continue;
+
+				final MOB candidate = encounter.getParticipants().get(target.rosterIndex()).getMob();
+				if(!target.name().equalsIgnoreCase(selection) && !named.contains(candidate))
+					continue;
+
+				final StrikeAction strike = new StrikeAction(candidate);
+				if(!strike.validate(encounter, actor).isValid())
+					continue;
+
+				count++;
+				chosen = strike;
+				choices.add(CMLib.lang().L("@x1 [@x2] at @x3", target.name(), target.selector(), target.tile().label()));
+			}
+
+			if(count == 1)
+				return ValidationResult.valid();
+			if(count > 1)
+				return ValidationResult.rejected(ValidationResult.Code.REJECTED,
+					CMLib.lang().L("Multiple targets match. Use STRIKE with a target ID. @x1", choices.toString()));
+			return unavailable();
+		}
+
+		private ValidationResult unavailable()
+		{
+			return ValidationResult.rejected(ValidationResult.Code.REJECTED,
+				CMLib.lang().L("Choose a visible opposing participant in this encounter."));
+		}
+
+		@Override
+		public ActionOutcome execute(final GeneralEncounter encounter, final EncounterParticipant actor)
+		{
+			return chosen.execute(encounter, actor);
+		}
+
+		@Override
+		public void postUse(final GeneralEncounter encounter, final EncounterParticipant actor, final ActionOutcome outcome)
+		{
+			chosen.postUse(encounter, actor, outcome);
+		}
 	}
 
 	/** @return one encounter action; native action credits are not used */
@@ -119,7 +233,7 @@ public final class StrikeAction implements EncounterAction
 		}
 		finally
 		{
-			EncounterHealth.recordKnockout(target);
+			encounter.recordKnockout(targetParticipant(encounter));
 		}
 	}
 
@@ -148,8 +262,13 @@ public final class StrikeAction implements EncounterAction
 	private String hitFeedback(final MOB viewer, final MOB attacker, final boolean seesAttacker, final boolean seesTarget)
 	{
 		if(viewer == attacker)
-			return seesTarget ? CMLib.lang().L("You strike @x1.", target.name(viewer))
-				: CMLib.lang().L("You strike an unseen target.");
+		{
+			if(!seesTarget)
+				return CMLib.lang().L("You strike an unseen target.");
+			if(!targetSelector.isEmpty())
+				return CMLib.lang().L("You strike @x1 [@x2].", target.name(viewer), targetSelector);
+			return CMLib.lang().L("You strike @x1.", target.name(viewer));
+		}
 
 		if(viewer == target)
 		{

@@ -37,15 +37,17 @@ public final class TacticalEncounterView
 	{
 		private final int rosterSlot;
 		private final boolean viewer;
+		private final char marker;
 		private final String name;
 		private final GridCoordinate tile;
 		private final ParticipantStatus status;
 
-		Combatant(final int rosterSlot, final boolean viewer, final String name, final GridCoordinate tile,
+		Combatant(final int rosterSlot, final boolean viewer, final char marker, final String name, final GridCoordinate tile,
 				  final ParticipantStatus status)
 		{
 			this.rosterSlot = rosterSlot;
 			this.viewer = viewer;
+			this.marker = marker;
 			this.name = name;
 			this.tile = tile;
 			this.status = status;
@@ -54,13 +56,23 @@ public final class TacticalEncounterView
 		/** @return the participant's map and legend marker */
 		public char marker()
 		{
-			return viewer ? '@' : (rosterSlot < 36 ? Character.forDigit(rosterSlot, 36) : '*');
+			return marker;
 		}
 
 		/** @return the stable selector printed by the tactical map */
 		public String selector()
 		{
 			return "#" + Integer.toString(rosterSlot, 36);
+		}
+
+		int rosterIndex()
+		{
+			return rosterSlot - 1;
+		}
+
+		Combatant unconscious()
+		{
+			return new Combatant(rosterSlot, viewer, marker, name, tile, ParticipantStatus.UNCONSCIOUS);
 		}
 
 		/** @return the name the viewer is allowed to read */
@@ -101,9 +113,12 @@ public final class TacticalEncounterView
 	private final boolean activeTurn;
 	private final Combatant visibleTurn;
 	private final int viewerActions;
+	private final boolean viewerUnconscious;
+	private final boolean awaitingRescue;
 
 	TacticalEncounterView(final TacticalLayout layout, final SightMode sightMode, final List<Combatant> combatants,
-						  final int round, final boolean activeTurn, final Combatant visibleTurn, final int viewerActions)
+						  final int round, final boolean activeTurn, final Combatant visibleTurn, final int viewerActions,
+						  final boolean viewerUnconscious, final boolean awaitingRescue)
 	{
 		this.layout = layout;
 		this.sightMode = sightMode;
@@ -112,6 +127,8 @@ public final class TacticalEncounterView
 		this.activeTurn = activeTurn;
 		this.visibleTurn = visibleTurn;
 		this.viewerActions = viewerActions;
+		this.viewerUnconscious = viewerUnconscious;
+		this.awaitingRescue = awaitingRescue;
 	}
 
 	/** @return the authored terrain visible in both sight modes */
@@ -139,12 +156,27 @@ public final class TacticalEncounterView
 	 */
 	public Optional<Combatant> visibleTarget(final String selector)
 	{
+		if(viewerUnconscious)
+			return Optional.empty();
+
 		for(final Combatant combatant : combatants)
 		{
 			if(!combatant.isViewer() && combatant.occupiesTile() && combatant.selector().equalsIgnoreCase(selector))
 				return Optional.of(combatant);
 		}
 		return Optional.empty();
+	}
+
+	/** @return whether the map shows a downed viewer's last visible positions */
+	public boolean viewerUnconscious()
+	{
+		return viewerUnconscious;
+	}
+
+	/** @return whether the fight has paused to allow a teammate to rescue the party */
+	public boolean awaitingRescue()
+	{
+		return awaitingRescue;
 	}
 
 	/** @return the current round number, or zero before the first active turn */

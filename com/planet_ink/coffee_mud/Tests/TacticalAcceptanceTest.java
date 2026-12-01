@@ -100,6 +100,7 @@ public class TacticalAcceptanceTest extends StdTest
 			{
 				manager.completeEncounter(encounter);
 			}
+			checkStrikeTargets(manager, alice, bob, firstGuard, secondGuard);
 			checkRescuePlacementRollback(alice.getMob(), secondGuard, bob.getMob(), carol.getMob());
 			return null;
 		}
@@ -196,9 +197,9 @@ public class TacticalAcceptanceTest extends StdTest
 		final String map = alice.command("TACTICALMAP");
 		check(map.contains("Sight: Limited") && map.contains("Guard [D2] (#4)") && map.contains("Guard [E1] (#5)"),
 			"Limited by default should still show two distinct visible guards");
-		check(map.contains(carol.getMob().name(alice.getMob()) + " [F2]")
-			&& carol.command("TACTICALMAP").contains(alice.getMob().name(carol.getMob()) + " [A2]"),
-			"Neither an intervening ally nor a guard should block sight along the corridor");
+		check(map.contains("C  " + carol.getMob().name(alice.getMob()) + " [F2]")
+			&& carol.command("TACTICALMAP").contains("A  " + alice.getMob().name(carol.getMob()) + " [A2]"),
+			"Allies should have consistent letters and occupants should not block sight along the corridor");
 		check(alice.command("TACTICALMAP", "#4").contains("Guard [#4] is at D2")
 			&& alice.command("TACTICALMAP", "#5").contains("Guard [#5] is at E1"),
 			"Each selector should resolve the corresponding same-name guard");
@@ -227,13 +228,16 @@ public class TacticalAcceptanceTest extends StdTest
 	{
 		check(alice.command("STRIDE", "A1").contains("can't stand on A1"),
 			"A command should reject an omitted square inside the board");
-		bob.getMob().basePhyStats().setDisposition(PhyStats.IS_SLEEPING);
+		final int originalDisposition = bob.getMob().basePhyStats().disposition();
+		bob.getMob().basePhyStats().setDisposition(originalDisposition | PhyStats.IS_SLEEPING);
 		bob.getMob().recoverPhyStats();
 		check(alice.command("STRIDE", "C2").contains("can't reach C2 in one Stride"),
 			"Sleep alone should leave the doorway blocked");
 		check(encounter.positionOf(opener).get().label().equals("A2") && opener.getActionsRemaining() == 3
 			&& opener.getDiagonalCount() == 0, "Both rejections must preserve movement resources");
 
+		bob.getMob().basePhyStats().setDisposition(originalDisposition);
+		bob.getMob().recoverPhyStats();
 		final TacticalTextUpdates updates = new TacticalTextUpdates();
 		updates.poll(alice.getMob());
 		bob.getMob().curState().setHitPoints(0);
@@ -252,6 +256,11 @@ public class TacticalAcceptanceTest extends StdTest
 			"The fixture should put the ally alongside an enemy at the next diagonal");
 		check(alice.command("STRIDE", "D3").contains("Stride to D3 (5 ft)"),
 			"The unconscious ally should provide diagonal clearance beside the guard");
+		final String frozen = bob.command("TACTICALMAP", "LIMITED");
+		check(frozen.contains("Unconscious | Last visible map") && frozen.contains("Sight: Full Board")
+			&& frozen.contains(alice.getMob().name(bob.getMob()) + " [A2]") && frozen.contains("You [B2] (unconscious)")
+			&& !frozen.contains("Actions:"),
+			"The read-only map should keep the knockout snapshot and ignore later positions and sight-mode changes");
 		check(EncounterHealth.recoverPlayer(bob.getMob()), "The fixture should recover the confirmed knockout");
 		manager.continueTurns(encounter);
 		check(!alice.command("TACTICALMAP").contains("(unconscious)") && encounter.positionOf(ally).get().label().equals("C3"),
@@ -274,12 +283,64 @@ public class TacticalAcceptanceTest extends StdTest
 		check(updates.poll(carol.getMob()).contains("Guard [#4] was defeated"), "A permitted defeat should reach scrolling text");
 
 		final String map = alice.command("TACTICALMAP");
-		check(map.contains("Guard [D2] (#4) (defeated)") && map.contains("2  . . . . . 3"),
+		check(map.contains("Guard [D2] (#4) (defeated)") && map.contains("2  . . . . . C"),
 			"The defeated enemy should appear in the legend without a blocking marker");
 		check(alice.command("TACTICALMAP", "#4").contains("can't see a combatant"),
 			"A defeated enemy should be unavailable as a tactical target");
 		check(alice.command("STRIDE", "D2").contains("Stride to D2 (5 ft)")
 			&& encounter.positionOf(opener).get().label().equals("D2"), "The former enemy tile should accept movement");
+	}
+
+	private static void checkStrikeTargets(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
+										   final MOB firstGuard, final MOB secondGuard) throws Exception
+	{
+		EncounterHealth.resetEnemy(firstGuard, 2);
+		EncounterHealth.resetEnemy(secondGuard, 1);
+		secondGuard.basePhyStats().setDisposition(0);
+		secondGuard.recoverPhyStats();
+		final TacticalRoomLayout authored = TacticalRoomLayout.parse(
+			"terrain=.....\narrivals=A1 B1\nnpcs=D1 E1");
+		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
+		final EncounterParticipant attacker = new EncounterParticipant(alice.getMob());
+		final EncounterParticipant ally = new EncounterParticipant(bob.getMob());
+		final EncounterParticipant first = new EncounterParticipant(firstGuard);
+		final EncounterParticipant second = new EncounterParticipant(secondGuard);
+		place(occupancy, attacker, "A1");
+		place(occupancy, ally, "B1");
+		place(occupancy, first, "D1");
+		place(occupancy, second, "E1");
+
+		final GeneralEncounter encounter = fixtureEncounter(Arrays.asList(attacker, ally, first, second), authored, occupancy);
+		check(manager.trySetEncounter(encounter) && manager.activateEncounter(encounter), "The two-guard fight should open");
+		try
+		{
+			final String choices = alice.command("STRIKE", "Guard");
+			check(choices.contains("Multiple targets match") && choices.contains("Guard [#3] at D1")
+				&& choices.contains("Guard [#4] at E1") && attacker.getActionsRemaining() == 3
+				&& firstGuard.curState().getHitPoints() == 2 && secondGuard.curState().getHitPoints() == 1,
+				"An ambiguous Strike should offer both stable IDs without spending an action or damaging either guard");
+
+			secondGuard.basePhyStats().setDisposition(PhyStats.IS_INVISIBLE);
+			secondGuard.recoverPhyStats();
+			check(alice.command("STRIKE", "#4").equals(alice.command("STRIKE", "#z"))
+				&& attacker.getActionsRemaining() == 3, "A hidden target ID must be indistinguishable from an unknown ID");
+			secondGuard.basePhyStats().setDisposition(0);
+			secondGuard.recoverPhyStats();
+
+			check(alice.command("STRIKE", "#4").contains("You strike Guard [#4]")
+				&& secondGuard.curState().getHitPoints() == 0 && firstGuard.curState().getHitPoints() == 2,
+				"The selected ID should hit exactly the second guard");
+			check(alice.command("STRIKE", "#4").equals(alice.command("STRIKE", "#z"))
+				&& attacker.getActionsRemaining() == 2, "A defeated ID should be unavailable without charging actions");
+			check(alice.command("STRIKE", "Guard").contains("You strike Guard.")
+				&& firstGuard.curState().getHitPoints() == 1, "The name should work when only one eligible guard remains");
+			check(alice.command("STRIKE", "#3").contains("Victory!") && manager.getEncounter() == null,
+				"Victory should follow the final Strike on the remaining guard");
+		}
+		finally
+		{
+			manager.completeEncounter(encounter);
+		}
 	}
 
 	private static void checkRescuePlacementRollback(final MOB player, final MOB guard, final MOB first, final MOB second)

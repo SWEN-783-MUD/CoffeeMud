@@ -109,7 +109,7 @@ public final class TacticalEncounterText
 
 		String text()
 		{
-			final String text = render(view, renderKnownEntrances(encounter.roomLayout(), room, viewer));
+			final String text = render(view, view.viewerUnconscious() ? "" : renderKnownEntrances(encounter.roomLayout(), room, viewer));
 
 			// A room change or encounter completion can invalidate a view during rendering.
 			return isCurrent() ? text : "";
@@ -202,6 +202,12 @@ public final class TacticalEncounterText
 		out.append(view.sightMode() == SightMode.LIMITED ? CMLib.lang().L("Sight: Limited") : CMLib.lang().L("Sight: Full Board"))
 			.append("\n\r");
 
+		if(view.viewerUnconscious())
+		{
+			out.append(CMLib.lang().L("Unconscious | Last visible map\n\r"));
+			out.append(view.awaitingRescue() ? CMLib.lang().L("Waiting for rescue.\n\r")
+				: CMLib.lang().L("Waiting for the fight to end.\n\r"));
+		}
 		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers));
 		if(!entrances.isEmpty())
 			out.append(entrances).append("\n\r");
@@ -217,7 +223,7 @@ public final class TacticalEncounterText
 				out.append(CMLib.lang().L("\n\rRound @x1 | Turn: @x2", round,
 					view.visibleTurn().map(Combatant::name).orElseGet(() -> CMLib.lang().L("Unseen participant"))));
 		}
-		return out.toString();
+		return out.toString().trim();
 	}
 
 	private static void appendTerrain(final StringBuilder out, final List<String> lines)

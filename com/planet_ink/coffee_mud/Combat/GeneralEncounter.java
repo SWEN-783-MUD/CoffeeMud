@@ -3,12 +3,10 @@ package com.planet_ink.coffee_mud.Combat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.ParticipantStatus;
@@ -52,6 +50,9 @@ public class GeneralEncounter implements Encounter
 		COMPLETED
 	}
 
+	/** The letter T is reserved for low obstacles on the board. */
+	private static final String PLAYER_MARKERS = "ABCDEFGHIJKLMNOPQRSUVWXYZ";
+
 	/** Copy-on-write membership keeps lock-free restriction reads safe. */
 	private volatile List<EncounterParticipant> participants;
 	private TacticalRoomLayout roomLayout;
@@ -60,7 +61,8 @@ public class GeneralEncounter implements Encounter
 	/** Publishes the complete board to lock-free room and position queries. */
 	private volatile EncounterOccupancy<EncounterParticipant> occupancy;
 	private final SightMode initialSightMode;
-	private final Set<EncounterParticipant> unconscious = new HashSet<>();
+	// Preserve each downed player's last visible grid under the encounter monitor.
+	private final Map<EncounterParticipant, List<Combatant>> unconscious = new HashMap<>();
 	private final Map<EncounterParticipant, GridCoordinate> defeated = new HashMap<>();
 	private final Map<EncounterParticipant, SightMode> sightModes = new HashMap<>();
 	/** Phase reads must be safe while the party library holds its character lock. */
@@ -157,7 +159,27 @@ public class GeneralEncounter implements Encounter
 		|| !occupancy.positionOf(participant).isPresent())
 			return false;
 
-		return knockedOut ? unconscious.add(participant) : unconscious.remove(participant);
+		if(!knockedOut)
+			return unconscious.remove(participant) != null;
+		if(unconscious.containsKey(participant))
+			return false;
+
+		final GridCoordinate origin = occupancy.positionOf(participant).get();
+		final SightMode mode = sightModes.getOrDefault(participant, initialSightMode);
+		final List<Combatant> lastSeen = visibleCombatants(participant, mode, origin);
+		lastSeen.replaceAll(combatant -> combatant.isViewer() ? combatant.unconscious() : combatant);
+		unconscious.put(participant, lastSeen);
+		return true;
+	}
+
+	// Capture the tactical view while the viewer can still see, before applying the sleep effect.
+	synchronized void recordKnockout(final EncounterParticipant participant)
+	{
+		final MOB mob = participant.getMob();
+		if((mob.curState().getHitPoints() <= 0 || EncounterHealth.isKnockedOut(mob))
+		&& !mob.amDead() && !mob.amDestroyed())
+			setUnconscious(participant, true);
+		EncounterHealth.recordKnockout(mob);
 	}
 
 	/**
@@ -214,39 +236,62 @@ public class GeneralEncounter implements Encounter
 		if(origin == null)
 			return Optional.empty();
 
+		final List<Combatant> lastSeen = unconscious.get(observer);
+		if(lastSeen != null)
+			return Optional.of(new TacticalEncounterView(occupancy.layout(), sightModes.getOrDefault(observer, initialSightMode),
+				lastSeen, round, false, null, -1, true, state == State.AWAITING_RESCUE));
+
 		if(selectedMode != null)
 			sightModes.put(observer, selectedMode);
 		final SightMode mode = sightModes.getOrDefault(observer, initialSightMode);
-
+		final List<Combatant> visible = visibleCombatants(observer, mode, origin);
 		final EncounterParticipant turn = getCurrentParticipant();
-		final List<Combatant> visible = new ArrayList<>();
-		Combatant visibleTurn = null;
+		final Combatant visibleTurn = visible.stream()
+			.filter(entry -> entry.occupiesTile() && participants.get(entry.rosterIndex()) == turn)
+			.findFirst().orElse(null);
+		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
+			turn == observer ? observer.getActionsRemaining() : -1, false, state == State.AWAITING_RESCUE));
+	}
 
-		// Count the original roster slots so a marker stays stable as visibility changes.
-		int index = 0;
+	private List<Combatant> visibleCombatants(final EncounterParticipant observer, final SightMode mode,
+											 final GridCoordinate origin)
+	{
+		final MOB viewer = observer.getMob();
+		final List<Combatant> visible = new ArrayList<>();
+		// Count everyone, including concealed combatants, to keep markers stable.
+		int slot = 0;
+		int playerSlot = 0;
 		for(final EncounterParticipant participant : participants)
 		{
-			index++;
+			slot++;
+			final MOB character = participant.getMob();
+			final char marker;
+			if(character.isMonster())
+				marker = slot < 36 ? Character.forDigit(slot, 36) : '*';
+			else
+			{
+				marker = playerSlot < PLAYER_MARKERS.length() ? PLAYER_MARKERS.charAt(playerSlot) : '+';
+				playerSlot++;
+			}
+
 			final GridCoordinate tile = viewTile(participant);
-			if((tile == null) || !permitsSight(viewer, participant.getMob(), mode, origin, tile))
+			if((tile == null) || !permitsSight(viewer, character, mode, origin, tile))
 				continue;
 
 			final ParticipantStatus status = defeated.containsKey(participant) ? ParticipantStatus.DEFEATED
-				: (unconscious.contains(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
-			final Combatant entry = new Combatant(index, participant == observer, participant.getMob().name(viewer), tile, status);
-			visible.add(entry);
-			if((participant == turn) && entry.occupiesTile())
-				visibleTurn = entry;
+				: (unconscious.containsKey(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
+			final boolean self = participant == observer;
+			visible.add(new Combatant(slot, self, self ? '@' : marker, character.name(viewer), tile, status));
 		}
-
-		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
-			turn == observer ? observer.getActionsRemaining() : -1));
+		return visible;
 	}
 
 	// Action feedback uses the same permission check as the tactical view.
 	synchronized boolean canObserve(final EncounterParticipant observer, final EncounterParticipant subject)
 	{
 		final MOB viewer = observer.getMob();
+		if(unconscious.containsKey(observer))
+			return observer == subject;
 		if((occupancy == null) || viewer.isMonster())
 			return permitsSight(viewer, subject.getMob(), SightMode.FULL_BOARD, null, null);
 
@@ -278,7 +323,7 @@ public class GeneralEncounter implements Encounter
 	boolean canPassAlly(final EncounterParticipant ally)
 	{
 		final MOB character = ally.getMob();
-		return unconscious.contains(ally)
+		return unconscious.containsKey(ally)
 			|| (CMLib.flags().isStanding(character) && CMLib.flags().isAliveAwakeMobileUnbound(character, true));
 	}
 
