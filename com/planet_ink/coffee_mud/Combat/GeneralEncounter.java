@@ -227,27 +227,46 @@ public class GeneralEncounter implements Encounter
 		for(final EncounterParticipant participant : participants)
 		{
 			index++;
-			final GridCoordinate defeatedTile = defeated.get(participant);
-			final GridCoordinate tile = defeatedTile == null ? occupancy.positionOf(participant).orElse(null) : defeatedTile;
-			if(tile == null)
+			final GridCoordinate tile = viewTile(participant);
+			if((tile == null) || !permitsSight(viewer, participant.getMob(), mode, origin, tile))
 				continue;
 
-			final MOB character = participant.getMob();
-			final boolean self = participant == observer;
-			if(!self && (!CMLib.flags().canBeSeenBy(character, viewer)
-			|| ((mode == SightMode.LIMITED) && !sight.canSee(origin, tile))))
-				continue;
-
-			final ParticipantStatus status = defeatedTile != null ? ParticipantStatus.DEFEATED
+			final ParticipantStatus status = defeated.containsKey(participant) ? ParticipantStatus.DEFEATED
 				: (unconscious.contains(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
-			final Combatant entry = new Combatant(index, self, character.name(viewer), tile, status);
+			final Combatant entry = new Combatant(index, participant == observer, participant.getMob().name(viewer), tile, status);
 			visible.add(entry);
-			if((participant == turn) && (defeatedTile == null))
+			if((participant == turn) && entry.occupiesTile())
 				visibleTurn = entry;
 		}
 
 		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
 			turn == observer ? observer.getActionsRemaining() : -1));
+	}
+
+	// Action feedback uses the same permission check as the tactical view.
+	synchronized boolean canObserve(final EncounterParticipant observer, final EncounterParticipant subject)
+	{
+		final MOB viewer = observer.getMob();
+		if((occupancy == null) || viewer.isMonster())
+			return permitsSight(viewer, subject.getMob(), SightMode.FULL_BOARD, null, null);
+
+		final GridCoordinate origin = occupancy.positionOf(observer).orElse(null);
+		final GridCoordinate tile = viewTile(subject);
+		final SightMode mode = sightModes.getOrDefault(observer, initialSightMode);
+		return (origin != null) && (tile != null) && permitsSight(viewer, subject.getMob(), mode, origin, tile);
+	}
+
+	private GridCoordinate viewTile(final EncounterParticipant subject)
+	{
+		final GridCoordinate defeatedTile = defeated.get(subject);
+		return defeatedTile == null ? occupancy.positionOf(subject).orElse(null) : defeatedTile;
+	}
+
+	private boolean permitsSight(final MOB viewer, final MOB subject, final SightMode mode,
+								final GridCoordinate origin, final GridCoordinate tile)
+	{
+		return (viewer == subject) || (CMLib.flags().canBeSeenBy(subject, viewer)
+			&& ((mode == SightMode.FULL_BOARD) || sight.canSee(origin, tile)));
 	}
 
 	// Called by tactical actions while the resolver holds this encounter's monitor.

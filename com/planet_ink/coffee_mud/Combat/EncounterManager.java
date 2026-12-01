@@ -564,12 +564,7 @@ public class EncounterManager
 		{
 			if(!current.activate())
 				return false;
-			// Only announce after the successful transition; retries cannot repeat it.
-			final EncounterParticipant first=current.getCurrentParticipant();
-			for(final EncounterParticipant participant : current.getParticipants())
-				if(!participant.getMob().isMonster())
-					participant.getMob().tell("Encounter combat begins. Round 1."
-						+(first==null?"":" It is "+first.getMob().Name()+"'s turn."));
+			announceOpening(current);
 			continueTurns(current);
 			return true;
 		}
@@ -582,6 +577,30 @@ public class EncounterManager
 		if(failed)
 			cancelSetup(current);
 		return false;
+	}
+
+	private void announceOpening(final GeneralEncounter current)
+	{
+		final EncounterParticipant first = current.getCurrentParticipant();
+		final String opening = CMLib.lang().L("Encounter combat begins. Round 1.");
+		for(final EncounterParticipant participant : current.getParticipants())
+		{
+			final MOB viewer = participant.getMob();
+			if(viewer.isMonster() || (viewer.location() != room) || !room.isInhabitant(viewer))
+				continue;
+
+			if(first == participant)
+				viewer.tell(opening + " " + CMLib.lang().L("It is your turn."));
+			else
+			if(first != null)
+			{
+				final String turn = current.canObserve(participant, first) ? first.getMob().name(viewer)
+					: CMLib.lang().L("Unseen participant");
+				viewer.tell(opening + " " + CMLib.lang().L("Turn: @x1.", turn));
+			}
+			else
+				viewer.tell(opening);
+		}
 	}
 
 	/**
@@ -1146,7 +1165,7 @@ public class EncounterManager
 				{
 					final EncounterParticipant next=current.getCurrentParticipant();
 					if(next!=null && !next.getMob().isMonster())
-						next.getMob().tell("It is your turn. Round "+current.getRound()+".");
+						next.getMob().tell(CMLib.lang().L("It is your turn. Round @x1.", Integer.toString(current.getRound())));
 				}
 			}
 		}

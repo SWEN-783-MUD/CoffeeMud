@@ -85,7 +85,7 @@ public class EncounterStrikeTest extends StdTest
 				check(!resolver.resolve(request).isSuccessful(),"Same request must not apply damage twice");
 			}
 			check(rat.curState().getHitPoints()==3 && first.getActionsRemaining()==2 && first.getAttackCount()==1,"One strike must deal one damage and record one attack/action");
-			check(alice.command("STRIKE","test rat").contains("strikes"),"Registered command should announce the hit");
+			check(alice.command("STRIKE","test rat").contains("You strike test rat."),"Registered command should announce the hit");
 			alice.command("STRIKE","test rat");
 			check(rat.curState().getHitPoints()==1 && first.getAttackCount()==3 && first.getActionsRemaining()==0
 				&& encounter.getCurrentParticipant()==second,"Third strike should exhaust the turn and advance once");

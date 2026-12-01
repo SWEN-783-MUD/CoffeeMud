@@ -320,7 +320,9 @@ starts. Between turns the session sends short turn, visible movement and outcome
 updates on its existing heartbeat. Changes during the same heartbeat can
 be combined into one update. The update uses the viewer's permitted state
 and keeps unseen participants out of the text. `TACTICALMAP` remains a free
-way to request the full current view.
+way to request the full current view. Strike feedback in both clients uses
+the same sight mode. It names only combatants the viewer can see, and hit
+messages report HP to the player who was hit.
 
 ## Verify
 

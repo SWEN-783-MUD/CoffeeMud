@@ -311,11 +311,16 @@ public class GuardroomEncounterTest extends StdTest
 		bob.getMob().curState().setHitPoints(20);
 
 		check(bob.command("STRIDE", "A1").contains("Stride to A1")
-			&& bob.command("STRIDE", "A2").contains("Stride to A2"), "Bob should spend his first two actions moving");
+			&& bob.command("STRIDE", "A3").contains("Stride to A3"), "Bob should spend his first two actions moving");
 		check(tasks.isEmpty(), "The guard should wait while Bob has an action left");
-		check(bob.command("STRIDE", "A3").contains("Stride to A3") && tasks.size() == 1
+		check(bob.command("STRIDE", "A2").contains("Stride to A2") && tasks.size() == 1
 			&& encounter.getCurrentParticipant() == guard, "The last Stride should schedule exactly one guard turn");
-		checkResources(encounter, ally, "A3", 0, 0);
+		checkResources(encounter, ally, "A2", 0, 0);
+		final String limited = bob.command("TACTICALMAP", "LIMITED");
+		check(!limited.contains("Guard") && limited.contains(alice.getMob().name(bob.getMob())),
+			"Bob should see Alice but not the guard from A2");
+		final int aliceBefore = alice.output().length();
+		final int bobBefore = bob.output().length();
 
 		final Runnable guardTurn = tasks.get(0);
 		guardTurn.run();
@@ -324,9 +329,23 @@ public class GuardroomEncounterTest extends StdTest
 			&& alice.getMob().curState().getHitPoints() == 17 && tasks.size() == 1,
 			"The scheduled guard should act once and return control for round two");
 		checkResources(encounter, leader, "A4", 3, 0);
+		check(alice.output().substring(aliceBefore).contains("Guard strikes you. Your HP: 19."),
+			"The target should see their own HP and the name of a visible attacker");
+		final String limitedFeed = bob.output().substring(bobBefore);
+		check(limitedFeed.contains("An unseen attacker strikes " + alice.getMob().name(bob.getMob()))
+			&& !limitedFeed.contains("Guard") && !limitedFeed.contains("HP:"),
+			"An observer should learn only about the combatant they can see: " + limitedFeed);
 
 		check(alice.command("ENDTURN").contains("You ended your turn") && encounter.getCurrentParticipant() == ally
 			&& leader.getActionsRemaining() == 0, "ENDTURN should hand off even with all three actions remaining");
+
+		bob.command("TACTICALMAP", "FULL");
+		final int fullBefore = bob.output().length();
+		bob.command("ENDTURN");
+		tasks.get(1).run();
+		final String fullFeed = bob.output().substring(fullBefore);
+		check(fullFeed.contains("Guard strikes " + alice.getMob().name(bob.getMob())) && !fullFeed.contains("HP:"),
+			"Full Board should name both visible combatants while omitting another player's HP: " + fullFeed);
 	}
 
 	private static void checkCombatEntrances(final TestPlayer viewer)
@@ -361,6 +380,14 @@ public class GuardroomEncounterTest extends StdTest
 		checkBrowserMap(alice, limited);
 		check(encounter.meleeTerrain(mover, guard).orElse(null) == TacticalMelee.Result.BLOCKED,
 			"The guard's melee path should be blocked in Limited");
+		final int guardHP = guardMob.curState().getHitPoints();
+		final String concealedStrike = alice.command("STRIKE", "Guard");
+		check(concealedStrike.contains("Choose a visible opposing participant")
+			&& concealedStrike.equals(alice.command("STRIKE", "Missing combatant"))
+			&& guardMob.curState().getHitPoints() == guardHP && mover.getAttackCount() == 0,
+			"A guessed hidden target and a missing target should produce the same rejection without damage or attack usage");
+		checkResources(encounter, mover, "A2", 3, 0);
+
 		final String full = alice.command("TACTICALMAP", "FULL");
 		check(full.contains("Sight: Full Board") && full.contains("2  @ . # . 3") && full.contains("Guard [E2]"),
 			"Full Board should restore the same guard marker and legend entry: " + full);
@@ -374,6 +401,8 @@ public class GuardroomEncounterTest extends StdTest
 		try
 		{
 			check(!alice.command("TACTICALMAP").contains("Guard"), "Full Board must honor existing visibility permissions");
+			check(alice.command("STRIKE", "Guard").equals(concealedStrike) && guardMob.curState().getHitPoints() == guardHP,
+				"Full Board should conceal an invisible target in both the map and Strike feedback");
 			check(!alice.command("TACTICALMAP", "LIMITED").contains("Guard"), "Limited must honor existing visibility permissions");
 		}
 		finally
@@ -434,13 +463,20 @@ public class GuardroomEncounterTest extends StdTest
 
 		// A teammate who is already here keeps their place in the merged opening roster.
 		manager.getRoom().bringMobHere(bob.getMob(), false);
+		final int openerDisposition = alice.getMob().basePhyStats().disposition();
+		alice.getMob().basePhyStats().setDisposition(openerDisposition | PhyStats.IS_INVISIBLE);
+		alice.getMob().recoverPhyStats();
 		final int originalDisposition = bob.getMob().basePhyStats().disposition();
 		bob.getMob().basePhyStats().setDisposition(originalDisposition | PhyStats.IS_SLEEPING);
 		bob.getMob().recoverPhyStats();
 		try
 		{
 			final int guardHP = guard.curState().getHitPoints();
+			final int bobBefore = bob.output().length();
 			check(alice.command("KILL", "Guard").contains("Tactical map"), "The manual opening should display the tactical map");
+			final String opening = bob.output().substring(bobBefore);
+			check(opening.contains("Turn: Unseen participant") && !opening.contains(alice.getMob().Name()),
+				"Even the opening announcement should conceal a hidden participant: " + opening);
 
 			final GeneralEncounter south = (GeneralEncounter)manager.getEncounter();
 			checkPlacement(south, 0, alice.getMob(), Directions.SOUTH, "C4");
@@ -457,6 +493,8 @@ public class GuardroomEncounterTest extends StdTest
 		}
 		finally
 		{
+			alice.getMob().basePhyStats().setDisposition(openerDisposition);
+			alice.getMob().recoverPhyStats();
 			bob.getMob().basePhyStats().setDisposition(originalDisposition);
 			bob.getMob().recoverPhyStats();
 			southHall.bringMobHere(bob.getMob(), false);
@@ -488,8 +526,14 @@ public class GuardroomEncounterTest extends StdTest
 		final GeneralEncounter encounter = (GeneralEncounter)room.getEncounterManager().getEncounter();
 		final EncounterParticipant opener = encounter.getParticipants().get(0);
 		final GridCoordinate originalTile = encounter.positionOf(opener).get();
+		check(!alice.command("TACTICALMAP", "LIMITED").contains("Guard"), "The guard should be screened from Alice");
 		check(alice.command("ENDTURN").contains("You ended your turn"), "The opener should hand off to the guard");
+		final int beforeKnockout = alice.output().length();
 		room.tasks.get(nextTask++).run();
+		final String knockoutFeed = alice.output().substring(beforeKnockout);
+		final int hit = knockoutFeed.indexOf("An unseen attacker strikes you. Your HP: 0.");
+		check(hit >= 0 && knockoutFeed.indexOf("You fall unconscious", hit) > hit && !knockoutFeed.contains("Guard"),
+			"A victim should see their HP and knockout without learning a screened attacker's name: " + knockoutFeed);
 		check(encounter.getState() == GeneralEncounter.State.AWAITING_RESCUE
 			&& room.tasks.size() == nextTask + 1, "The guard should knock out Alice and schedule one rescue deadline");
 		check(originalTile.equals(encounter.positionOf(opener).orElse(null)) && encounter.getCurrentParticipant() == null,

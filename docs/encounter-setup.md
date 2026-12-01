@@ -28,9 +28,11 @@ The placeholder `finish` returns READY so tests can exercise the turn loop using
 
 ## Prototype Strike
 
-`STRIKE <target>` submits `StrikeAction` through the same command/library/resolver path as ENDTURN. It requires an active encounter, the actor's current turn, and a visible, physically attackable, enrolled opponent in the same room (players versus NPCs). Each accepted Strike costs one encounter action, increments attack count and deals one HP. Spending the third action advances the turn through the shared resolver. Native MOB action credits are not charged.
+`STRIKE <target>` submits `StrikeAction` through the same command/library/resolver path as ENDTURN. It requires an active encounter, the actor's current turn, and a visible, physically attackable, enrolled opponent in the same room (players versus NPCs). Player targeting follows the selected tactical sight mode. A guessed concealed name gets the same response as an unknown name. Each accepted Strike costs one encounter action, increments attack count and deals one HP. Spending the third action advances the turn through the shared resolver. Native MOB action credits are not charged.
 
 `StrikeRulesStubs.isWithinReach` returns true and `getDamage` returns one; every valid prototype Strike hits. Their Javadocs describe future position/reach validation, attack rolls, multiple-attack penalties and damage calculations. Invalid targets and rejected position checks have no HP/resource effects. HP clamps at zero and installs encounter unconsciousness; a knocked-out target rejects further Strikes. The manager checks automatic victory after resolution commits. HP effects are direct encounter-owned mutations; no native weapon attack/death resolution, XP or loot is dispatched.
+
+Each player sees the names of combatants visible to them. A hit involving one visible combatant refers to the other anonymously. Only the target receives their own HP.
 
 ## Basic NPC turns (MUD-3.7)
 
