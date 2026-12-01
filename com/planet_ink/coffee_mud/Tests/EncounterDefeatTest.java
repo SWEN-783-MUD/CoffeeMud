@@ -97,6 +97,7 @@ public class EncounterDefeatTest extends StdTest
 				"Eligible outside teammate must retain the rescue pause without healing/moving anyone");
 			check(!f.owner.finishDefeat(f.encounter),"Defeat cannot bypass an eligible rescuer");
 			f.farRoom.bringMobHere(f.carol.getMob(),false);
+			f.expectedTasks=2; // The rescue deadline remains queued but becomes stale on defeat.
 			f.owner.continueTurns(f.encounter);
 			f.checkDefeat();
 		}
@@ -114,6 +115,7 @@ public class EncounterDefeatTest extends StdTest
 				&& f.enemyOne.curState().getHitPoints()==2 && f.enemyTwo.curState().getHitPoints()==0,
 				"A rescuer becoming eligible during validation must prevent the recovery commit");
 			f.farRoom.bringMobHere(f.carol.getMob(),false);
+			f.expectedTasks=2; // The rescue deadline remains queued but becomes stale on defeat.
 			f.owner.continueTurns(f.encounter);
 			f.checkDefeat();
 		}
@@ -158,6 +160,7 @@ public class EncounterDefeatTest extends StdTest
 		final EncounterManager owner=room.getEncounterManager();
 		final GeneralEncounter encounter;
 		final long partyId;
+		int expectedTasks=1;
 
 		/** @param rescuer whether Carol starts eligible in the same area */
 		Fixture(final boolean rescuer)
@@ -212,7 +215,7 @@ public class EncounterDefeatTest extends StdTest
 				"Defeat must reset enrolled exploration activities");
 			check(room.description().equals("Authored rat mountain obstacles.") && room.getRoomInDir(Directions.NORTH)==hall,
 				"Defeat must preserve authored terrain/exits");
-			check(room.tasks.size()==1,"Defeat must not schedule another NPC turn");
+			check(room.tasks.size()==expectedTasks,"Defeat must not schedule another NPC turn");
 		}
 
 		/** Clears ownership before disposing runtime actors and rooms. */

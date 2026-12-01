@@ -9,7 +9,8 @@ import java.util.Objects;
  * Owns enrollment snapshots, combat phase, round order and per-turn resources.
  * Participant order is supplied by setup; this class does not roll initiative,
  * perform placement, admit late joiners or choose NPC actions. New participants
- * can only be appended while pending, under the manager's admission policy.
+ * can be appended during pending setup or validated paused rescue, under the
+ * manager's admission policy. Ordinary late joining remains disabled.
  *
  * <p>Combat mutations synchronize on this encounter. Phase and membership are
  * volatile so party restriction checks can read them without reversing lock
@@ -250,6 +251,40 @@ public class GeneralEncounter implements Encounter
 		if(state!=State.AWAITING_RESCUE)
 			return false;
 		state=State.ACTIVE;
+		return true;
+	}
+
+	/**
+	 * Admits a validated rescue batch and resumes at a new round boundary.
+	 * Existing initiative order and knockout states remain unchanged. Equal stub
+	 * initiative places rescuers after existing participants in arrival order;
+	 * TODO MUD-3.3: insert new rolls using the real initiative/tie provider.
+	 * Only the manager may grant rescue admission/deadline eligibility. This does
+	 * not enable ordinary late joining or create another opening countdown.
+	 * @param rescuers nonempty unique player wrappers accepted by the room owner
+	 * @return whether the paused roster was atomically extended and resumed
+	 */
+	public synchronized boolean resumeWithRescuers(final List<EncounterParticipant> rescuers)
+	{
+		if(state!=State.AWAITING_RESCUE || rescuers==null || rescuers.isEmpty())
+			return false;
+		final List<EncounterParticipant> copy=new ArrayList<EncounterParticipant>(participants);
+		for(final EncounterParticipant rescuer : rescuers)
+		{
+			if(rescuer==null || rescuer.getMob().isMonster())
+				return false;
+			for(final EncounterParticipant existing : copy)
+				if(existing.getMob()==rescuer.getMob())
+					return false;
+			copy.add(rescuer);
+		}
+		for(final EncounterParticipant existing : participants)
+			existing.endTurn(); // Frozen actions do not carry across a rescue boundary.
+		participants=Collections.unmodifiableList(copy);
+		round++;
+		currentParticipantIndex=0;
+		state=State.ACTIVE;
+		getCurrentParticipant().beginTurn();
 		return true;
 	}
 

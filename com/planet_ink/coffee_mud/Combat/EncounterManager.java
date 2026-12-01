@@ -44,6 +44,8 @@ public class EncounterManager
 	private final BiConsumer<Runnable,Long> scheduler;
 	/** Managed setup for the current slot, accessed under this manager's monitor. */
 	private EncounterSetup setup;
+	/** One fixed rescue opportunity; separate from initial joining and ordinary late admission. */
+	private EncounterRescueWindow rescue;
 	/** One queued/running NPC turn; identity invalidation makes old callbacks inert. */
 	private NpcTurnController npcTurn;
 	/** Reset scope is exactly this encounter's admitted enemies, never the whole area. */
@@ -259,7 +261,10 @@ public class EncounterManager
 		{
 			if(batch.destination==room && encounter!=null)
 			{
-				admitArrivals(batch);
+				if(rescue!=null && rescue.encounter==encounter)
+					admitRescuers(batch);
+				else
+					admitArrivals(batch);
 				return;
 			}
 			if((batch.destination != room) || !isEnabled() || (entryTrigger == null)
@@ -424,7 +429,7 @@ public class EncounterManager
 	 * The manager monitor is already held; the party character lock protects session,
 	 * position-revision and roster checks. Deadline checks occur again inside that
 	 * commit, so waiting for the party lock cannot extend admission. There is no
-	 * late-join queue or next-round admission path in this implementation.
+	 * ordinary late-join queue; rescue uses its separate paused admission path.
 	 * @param batch finished traversal into this manager's room
 	 */
 	private void admitArrivals(final Completed batch)
@@ -539,6 +544,7 @@ public class EncounterManager
 			setup=null;
 			npcTurn=null;
 			enemyStarts=Collections.emptyList();
+			rescue=null;
 			defeatBlockReason=null;
 			return true;
 		});
@@ -563,7 +569,8 @@ public class EncounterManager
 
 	/**
 	 * Pauses the owned active encounter without admitting or scheduling a rescuer.
-	 * Eligibility and rescue deadlines belong to a future rescue policy.
+	 * Automatic party-down processing opens its own managed rescue deadline;
+	 * this low-level transition alone neither creates a timer nor admits anyone.
 	 * @param current active encounter being paused
 	 * @return whether this room transitioned it to AWAITING_RESCUE
 	 */
@@ -577,14 +584,15 @@ public class EncounterManager
 
 	/**
 	 * Resumes the owned encounter after an external rescue decision.
-	 * This transition preserves the current round, participant and resources; full
-	 * next-round rescuer placement/admission is not implemented by this method.
+	 * This administrative transition preserves round, participant and resources.
+	 * Managed rescue windows reject it: accepted travel must use the dedicated
+	 * atomic next-round admission path instead.
 	 * @param current paused encounter being resumed
 	 * @return whether the encounter transitioned back to ACTIVE
 	 */
 	public synchronized boolean resumeEncounter(final GeneralEncounter current)
 	{
-		if((current==null) || (encounter!=current) || !current.resume())
+		if((current==null) || (encounter!=current) || (rescue!=null && rescue.encounter==current) || !current.resume())
 			return false;
 		continueTurns(current);
 		return true;
@@ -615,6 +623,7 @@ public class EncounterManager
 			setup = null;
 			npcTurn = null;
 			enemyStarts=Collections.emptyList();
+			rescue=null;
 			defeatBlockReason=null;
 			return true;
 		});
@@ -626,7 +635,7 @@ public class EncounterManager
 	 * participants are skipped without retaining an actionable turn. If every
 	 * player is down, resolve defeat unless an outside teammate could rescue them.
 	 * Victory takes priority over defeat when no enemies remain standing.
-	 * Rescue timing/admission is still deferred; eligible outsiders keep a pause.
+	 * Eligible outsiders get one fixed rescue deadline; expiry resolves defeat.
 	 * @param current encounter that may still own this room's slot
 	 */
 	public synchronized void continueTurns(final GeneralEncounter current)
@@ -662,13 +671,15 @@ public class EncounterManager
 			}
 			if(hasPlayers && !standingPlayer)
 			{
-				if(!hasEligibleRescuer(current))
-					finishDefeat(current);
+				if(rescueExpired(current) || !hasEligibleRescuer(current))
+				{
+					if(!finishDefeat(current) && encounter==current && !rescueExpired(current)
+					&& hasEligibleRescuer(current))
+						startRescueWindow(current); // Eligibility may have changed during validation.
+				}
 				else
-				if(awaitRescue(current))
-					for(final EncounterParticipant member : current.getParticipants())
-						if(!member.getMob().isMonster())
-							member.getMob().tell("Combat is paused: an outside teammate could rescue you. Rescue timing and admission are not implemented yet.");
+				if(!startRescueWindow(current))
+					finishDefeat(current);
 				return;
 			}
 			if(current.getState()!=GeneralEncounter.State.ACTIVE)
@@ -709,25 +720,161 @@ public class EncounterManager
 				starts.add(new EncounterEnemySnapshot(member.getMob()));
 		enemyStarts=Collections.unmodifiableList(starts);
 		defeatBlockReason=null;
+		rescue=null;
 	}
 
 	/**
 	 * Checks living online outside teammates using Area identity as the temporary
 	 * dungeon-instance boundary. Rescue proximity is not limited to adjacent rooms.
-	 * TODO MUD-3.10: replace the retained pause with a fixed rescue deadline and
-	 * next-round rescuer admission; ordinary late joining remains disabled.
+	 * Rescue uses its own fixed deadline and next-round admission; ordinary late
+	 * joining remains disabled. Real dungeon instance IDs remain a future dependency.
 	 * @param current owned encounter whose live party rosters supply candidates
-	 * @return whether anyone currently qualifies for a future rescue attempt
+	 * @return whether anyone currently qualifies for rescue before expiry
 	 */
 	private boolean hasEligibleRescuer(final GeneralEncounter current)
 	{
+		return !eligibleRescuers(current).isEmpty();
+	}
+
+	/**
+	 * Snapshots conscious online outside teammates within the current Area boundary.
+	 * @param current owned encounter whose live party roster is consulted
+	 * @return eligible candidates without granting admission
+	 */
+	private List<MOB> eligibleRescuers(final GeneralEncounter current)
+	{
+		final List<MOB> eligible=new ArrayList<MOB>();
 		for(final MOB candidate : outsidePartyMembers(current))
 			if(!candidate.isMonster() && !candidate.amDestroyed() && !candidate.amDead()
 			&& candidate.curState().getHitPoints()>0 && !EncounterHealth.isKnockedOut(candidate)
 			&& !CMLib.flags().isSleeping(candidate) && candidate.location()!=null
 			&& candidate.location().getArea()==room.getArea())
-				return true;
-		return false;
+				eligible.add(candidate);
+		return eligible;
+	}
+
+	/**
+	 * Checks the permanent rescue cutoff, including before a delayed callback runs.
+	 * @param current owned encounter being checked for recovery/admission
+	 * @return whether its current rescue opportunity has expired
+	 */
+	private boolean rescueExpired(final GeneralEncounter current)
+	{
+		if(rescue==null || rescue.encounter!=current)
+			return false;
+		if(rescue.accepts(clock.getAsLong()))
+			return false;
+		rescue.expire();
+		return true;
+	}
+
+	/**
+	 * Opens one fixed rescue deadline and notifies the eligible outside roster.
+	 * Repeated checks retain the same window and never repeat notifications or
+	 * extend its deadline. Scheduling/notifications happen after the party commit.
+	 * @param current downed-party encounter still owned by this manager
+	 * @return whether an unexpired rescue opportunity remains open
+	 */
+	private boolean startRescueWindow(final GeneralEncounter current)
+	{
+		if(rescue!=null && rescue.encounter==current)
+			return !rescueExpired(current);
+		final List<MOB> notified=new ArrayList<MOB>();
+		final boolean opened=CMLib.parties().commitEncounterChange(() -> {
+			notified.addAll(eligibleRescuers(current));
+			if(notified.isEmpty())
+				return false;
+			if(current.getState()==GeneralEncounter.State.ACTIVE)
+				awaitRescue(current);
+			if(current.getState()!=GeneralEncounter.State.AWAITING_RESCUE)
+				return false;
+			final long duration=Math.max(0L,Integer.getInteger("coffeemud.encounterRescueSeconds",15).longValue())*1000L;
+			rescue=new EncounterRescueWindow(current,clock.getAsLong()+duration);
+			return true;
+		});
+		if(!opened)
+			return false;
+		final EncounterRescueWindow expected=rescue;
+		for(final MOB candidate : notified)
+			candidate.tell("Your party is down in "+room.displayText(candidate)+". Reach the room before the rescue deadline in "
+				+Math.max(0L,(expected.deadline-clock.getAsLong()+999L)/1000L)+" seconds to rescue them.");
+		for(final EncounterParticipant member : current.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().tell("Combat is paused. Your outside teammates have a rescue window; you remain unconscious.");
+		scheduler.accept(() -> expireRescue(expected),Long.valueOf(Math.max(0L,expected.deadline-clock.getAsLong())));
+		return true;
+	}
+
+	/**
+	 * Handles a one-window scheduler callback without extending an early deadline.
+	 * Expired windows use the regular prevalidated defeat path even if eligible
+	 * outsiders remain. Old callbacks cannot affect a rescued/replaced encounter.
+	 * @param expected exact rescue window captured when scheduling
+	 */
+	private synchronized void expireRescue(final EncounterRescueWindow expected)
+	{
+		if(rescue!=expected || encounter!=expected.encounter)
+			return;
+		final long remaining=expected.deadline-clock.getAsLong();
+		if(expected.accepts(clock.getAsLong()) && remaining>0L)
+		{
+			scheduler.accept(() -> expireRescue(expected),Long.valueOf(remaining));
+			return;
+		}
+		expected.expire();
+		continueTurns(expected.encounter);
+	}
+
+	/**
+	 * Accepts conscious party arrivals strictly before the rescue deadline using
+	 * normal completed movement/session revision checks. Valid arrivals in one
+	 * batch join together. Placement/initiative remain the documented prototype
+	 * assumptions; existing KO states and initiative order are preserved.
+	 * @param batch completed directional travel into this encounter room
+	 */
+	private void admitRescuers(final Completed batch)
+	{
+		final EncounterRescueWindow expected=rescue;
+		if(expected==null || encounter!=expected.encounter
+		|| expected.encounter.getState()!=GeneralEncounter.State.AWAITING_RESCUE)
+			return;
+		if(rescueExpired(expected.encounter))
+		{
+			continueTurns(expected.encounter);
+			return; // Expiry wins even when the timer callback has not run yet.
+		}
+		if(batch.source==null || batch.source.getArea()!=room.getArea()
+		|| batch.direction<0 || batch.direction>=Directions.NUM_DIRECTIONS()
+		|| batch.source.getRoomInDir(batch.direction)!=room || batch.source.getExitInDir(batch.direction)==null)
+			return;
+		final List<EncounterParticipant> admitted=new ArrayList<EncounterParticipant>();
+		final boolean resumed=CMLib.parties().commitEncounterChange(() -> {
+			if(rescue!=expected || !expected.accepts(clock.getAsLong()))
+				return false;
+			final List<MOB> eligible=eligibleRescuers(expected.encounter);
+			final Set<MOB> unique=new LinkedHashSet<MOB>();
+			for(final Arrival arrival : batch.arrivals)
+				if(eligible.contains(arrival.player) && unique.add(arrival.player)
+				&& arrival.exploration.room==room && arrival.player.location()==room
+				&& room.isInhabitant(arrival.player) && CMLib.parties().isCurrentArrival(arrival))
+					admitted.add(new EncounterParticipant(arrival.player,arrival.exploration));
+			if(admitted.isEmpty() || !expected.accepts(clock.getAsLong())
+			|| !expected.encounter.resumeWithRescuers(admitted))
+				return false;
+			rescue=null; // Closing this window invalidates its captured timer identity.
+			stopNativeCombat(expected.encounter.getParticipants());
+			return true;
+		});
+		if(resumed)
+		{
+			for(final EncounterParticipant member : expected.encounter.getParticipants())
+				if(!member.getMob().isMonster())
+					member.getMob().tell("Rescue succeeded. Combat resumes at round "+expected.encounter.getRound()+"; downed teammates remain unconscious.");
+			continueTurns(expected.encounter);
+		}
+		else
+		if(rescueExpired(expected.encounter))
+			continueTurns(expected.encounter);
 	}
 
 	/**
@@ -761,7 +908,7 @@ public class EncounterManager
 
 	/**
 	 * Performs one owner-checked defeat commit when all players are down and no
-	 * eligible outside rescuer remains. All destinations and enemy snapshots are
+	 * eligible outside rescuer remains, or the fixed rescue deadline has expired. All destinations and enemy snapshots are
 	 * checked before any HP/location mutation. Only enrolled players move, without
 	 * followers or mounts; only captured enemies reset, including those already KO.
 	 * Earlier cleared rooms, outside teammates, inventories and XP are untouched.
@@ -788,7 +935,7 @@ public class EncounterManager
 						return false;
 				}
 			}
-			if(!hasPlayers || !enemyStanding || hasEligibleRescuer(current))
+			if(!hasPlayers || !enemyStanding || (!rescueExpired(current) && hasEligibleRescuer(current)))
 				return false;
 			final Room entrance=getDefeatEntrance();
 			if(entrance==null || entrance.amDestroyed())
@@ -811,7 +958,7 @@ public class EncounterManager
 			final boolean completed=CMLib.parties().commitEncounterChange(() -> {
 				// Roster/session state may change while destination validation runs.
 				// Recheck under the same character lock as the recovery commit.
-				if(hasEligibleRescuer(current))
+				if(!rescueExpired(current) && hasEligibleRescuer(current))
 				{
 					awaitRescue(current);
 					return false;
@@ -985,6 +1132,7 @@ public class EncounterManager
 			setup = null;
 			npcTurn = null;
 			enemyStarts=Collections.emptyList();
+			rescue=null;
 			defeatBlockReason=null;
 			return true;
 		});
