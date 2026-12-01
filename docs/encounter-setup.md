@@ -15,3 +15,13 @@ Production initiation now starts managed setup in `EncounterManager`. The openin
 `trySetEncounter` remains a low-level registration API for fixtures/owners that manage their own setup. Production opening paths use managed setup. Resource/actions processing remains synchronous and separate from joining deadlines.
 
 Validation: `python tests/run_tests.py --group encounter --skip-standalone` with JDK 17. `EncounterSetupTest` uses an injected monotonic clock and scheduler, with real party commands and room movement, to test strict admission boundaries without sleeping.
+
+## Explicit numeric stubs
+
+`Combat/EncounterSetupStubs.java` is the default blocked finalizer and documents the future placement, initiative and late-admission integration:
+
+- `getStartingColumn(participant)` and `getStartingRow(participant)` each return `0` as test coordinates. They do not assign a tile or check occupancy.
+- `getInitiative(participant)` returns `10` as a test total. It does not roll dice or change turn order.
+- `getLateJoinRound(encounter)` returns `-1`, meaning unsupported. A future late-join policy would admit at a separate next-round boundary; it must never reopen initial admission.
+
+These methods deliberately return constants without effects. Their numbers are not consumed as valid setup decisions. The default `finish` remains BLOCKED until real providers replace the placeholders.

@@ -103,6 +103,9 @@ public final class EncounterSetup
 	/**
 	 * Permanently closes admission without invoking the provider or activating combat.
 	 * Repeated closure is harmless; a blocked retry must never reopen admission.
+	 * TODO MUD-3.6: future late admission must use a separate next-round boundary
+	 * policy, not reset this flag or extend deadline. The current implementation
+	 * has no late admission; EncounterSetupStubs.getLateJoinRound returns -1.
 	 */
 	public void close() { closed=true; }
 	/**

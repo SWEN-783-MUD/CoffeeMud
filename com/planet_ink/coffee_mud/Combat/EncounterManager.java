@@ -45,8 +45,7 @@ public class EncounterManager
 	/** Managed setup for the current slot, accessed under this manager's monitor. */
 	private EncounterSetup setup;
 	/** Explicit stub until placement/initiative integration supplies a provider. */
-	private EncounterSetup.Finalizer setupFinalizer=current -> new EncounterSetup.Result(
-		EncounterSetup.Status.BLOCKED,"Starting placement and initiative providers are not implemented.");
+	private EncounterSetup.Finalizer setupFinalizer=new EncounterSetupStubs();
 
 	/** An optional encounter-owned rule that selects a hostile NPC after travel. */
 	private Function<Completed, MOB> entryTrigger;
@@ -419,6 +418,9 @@ public class EncounterManager
 		if(setup==null || setup.encounter!=encounter || !setup.accepts(clock.getAsLong())
 		|| batch.source==null || batch.source.getArea()!=room.getArea())
 			return; // No late admission, even if the scheduler callback is delayed.
+		// TODO MUD-3.6: future late arrivals need a separate next-round admission
+		// path, described by EncounterSetupStubs.getLateJoinRound. They must never
+		// reopen this initial window; the current implementation simply rejects them.
 		final EncounterSetup expected=setup;
 		CMLib.parties().commitEncounterChange(() -> {
 			final List<MOB> teammates=outsidePartyMembers(expected.encounter);
