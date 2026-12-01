@@ -91,13 +91,12 @@ public class EncounterStrikeTest extends StdTest
 				&& encounter.getCurrentParticipant()==second,"Third strike should exhaust the turn and advance once");
 			check(alice.getMob().actions()==nativeCredits && !rat.isInCombat() && !alice.getMob().isInCombat(),"Strike must not debit native credits or start native combat");
 			bob.command("ENDTURN");
-			// NPC automation is absent; the fixture advances its turn through the encounter owner.
+			// Scheduling is captured by this fixture; advance the NPC turn explicitly.
 			check(encounter.endTurn(defender) && encounter.getRound()==2,"Fixture should return to Alice next round");
 			alice.command("STRIKE","test rat");
 			check(rat.curState().getHitPoints()==0 && first.getAttackCount()==1,"Damage should clamp at zero HP");
-			check(alice.command("STRIKE","test rat").contains("already down") && first.getActionsRemaining()==2
-				&& first.getAttackCount()==1,"A downed target cannot consume another action or attack count");
-			check(manager.completeEncounter(encounter),"Fixture should complete");
+			check(encounter.getState()==GeneralEncounter.State.COMPLETED && manager.getEncounter()==null
+				&& first.getActionsRemaining()==0,"Final hostile knockout should complete victory and discard unused actions");
 			check(alice.command("STRIKE","test rat").contains("not in an encounter"),"Completed room must reject strike submissions");
 			final Strike command=new Strike();
 			check(command.actionsCost(alice.getMob(),Arrays.asList("STRIKE","rat"))==0.0

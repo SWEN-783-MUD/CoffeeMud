@@ -147,6 +147,8 @@ public class EncounterManager
 			&&(!player.isInCombat())
 			&&(!target.isInCombat())
 			&&(!target.amDead())
+			&&(target.curState().getHitPoints()>0)
+			&&(!EncounterHealth.isKnockedOut(target))
 			&&CMLib.flags().isAliveAwakeMobileUnbound(player,true)
 			&&player.mayPhysicallyAttack(target);
 	}
@@ -614,15 +616,27 @@ public class EncounterManager
 	 * participants are skipped without retaining an actionable turn. If every
 	 * player is down, pause rather than scheduling an infinite NPC-only round loop.
 	 * TODO MUD-3.10: connect that pause to rescue eligibility, deadline and defeat.
-	 * This does not yet resolve victory or implement full KO/recovery semantics.
+	 * Victory is checked before a party-down pause; rescue/defeat remain separate.
 	 * @param current encounter that may still own this room's slot
 	 */
 	public synchronized void continueTurns(final GeneralEncounter current)
 	{
-		if(current==null || encounter!=current || current.getState()!=GeneralEncounter.State.ACTIVE)
+		if(current==null || encounter!=current
+		|| (current.getState()!=GeneralEncounter.State.ACTIVE && current.getState()!=GeneralEncounter.State.AWAITING_RESCUE))
 			return;
 		synchronized(current)
 		{
+			boolean hasHostiles=false;
+			boolean standingHostile=false;
+			for(final EncounterParticipant member : current.getParticipants())
+			{
+				EncounterHealth.recordKnockout(member.getMob());
+				if(member.getMob().isMonster())
+				{
+					hasHostiles=true;
+					standingHostile|=isStanding(member);
+				}
+			}
 			boolean hasPlayers=false;
 			boolean standingPlayer=false;
 			for(final EncounterParticipant member : current.getParticipants())
@@ -631,6 +645,13 @@ public class EncounterManager
 					hasPlayers=true;
 					standingPlayer|=isStanding(member);
 				}
+			if(hasPlayers && hasHostiles && !standingHostile)
+			{
+				finishVictory(current);
+				return;
+			}
+			if(current.getState()!=GeneralEncounter.State.ACTIVE)
+				return; // A rescue pause cannot resume merely because health was inspected.
 			if(hasPlayers && !standingPlayer)
 			{
 				awaitRescue(current);
@@ -662,6 +683,24 @@ public class EncounterManager
 	}
 
 	/**
+	 * Resolves victory once, preserving room terrain, NPC defeat and player HP.
+	 * Called under manager and encounter locks after all enrolled NPCs are down.
+	 * Only downed players recover to one HP; generic completion intentionally does
+	 * not perform recovery because cancellation/defeat need distinct outcome rules.
+	 * The room slot/tickets clear through normal completion, making stale work inert.
+	 * @param current active or paused owned encounter with no standing hostiles
+	 */
+	private void finishVictory(final GeneralEncounter current)
+	{
+		for(final EncounterParticipant member : current.getParticipants())
+			EncounterHealth.recoverPlayer(member.getMob());
+		if(completeEncounter(current))
+			for(final EncounterParticipant member : current.getParticipants())
+				if(!member.getMob().isMonster())
+					member.getMob().tell("Victory! All enemies are defeated. You can resume exploration.");
+	}
+
+	/**
 	 * Tests minimal HP/death eligibility without inventing full KO conditions.
 	 * @param member enrolled participant to inspect
 	 * @return whether the participant is present as a living, positive-HP object
@@ -669,7 +708,7 @@ public class EncounterManager
 	private boolean isStanding(final EncounterParticipant member)
 	{
 		return !member.getMob().amDestroyed() && !member.getMob().amDead()
-			&& member.getMob().curState().getHitPoints()>0;
+			&& !EncounterHealth.isKnockedOut(member.getMob()) && member.getMob().curState().getHitPoints()>0;
 	}
 
 	/**

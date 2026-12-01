@@ -59,7 +59,7 @@ public final class StrikeAction implements EncounterAction
 	 * Validates target identity, enrollment, room presence and prototype reach.
 	 * Prototype sides are players versus NPCs: teammates and other NPCs cannot be
 	 * struck by their own side. Replace this rule when explicit encounter factions
-	 * are available. Zero-HP targets cannot be struck again before KO integration.
+	 * are available. Knocked-out targets cannot be struck again before outcome recovery.
 	 * @param encounter active encounter validated by the resolver
 	 * @param participant validated current attacker
 	 * @return target-specific verdict without effects or resource spending
@@ -70,7 +70,7 @@ public final class StrikeAction implements EncounterAction
 		final EncounterParticipant defender=targetParticipant(encounter);
 		if(target==null || target==attacker || target.isMonster()==attacker.isMonster() || defender==null)
 			return reject("Choose an opposing participant in this encounter.");
-		if(target.amDestroyed() || target.amDead() || target.curState().getHitPoints()<=0)
+		if(target.amDestroyed() || target.amDead() || target.curState().getHitPoints()<=0 || EncounterHealth.isKnockedOut(target))
 			return reject("That target is already down or unavailable.");
 		if(attacker.location()==null || target.location()!=attacker.location()
 		|| !attacker.location().isInhabitant(target) || !CMLib.flags().canBeSeenBy(target,attacker))
@@ -84,8 +84,8 @@ public final class StrikeAction implements EncounterAction
 
 	/**
 	 * Applies prototype damage once under the resolver's encounter lock.
-	 * HP is clamped at zero. TODO KO/victory integration: mark unconsciousness,
-	 * skip downed turns and resolve outcomes through encounter-owned policies.
+	 * HP is clamped at zero and the target receives an encounter knockout effect.
+	 * The manager skips downed turns and checks victory after shared resolution.
 	 * Native postDamage/postDeath are intentionally not used: their automatic
 	 * death/XP behavior does not represent the planned encounter KO lifecycle.
 	 * @param encounter validated active encounter
@@ -98,6 +98,7 @@ public final class StrikeAction implements EncounterAction
 		if(damage<0)
 			return rejectOutcome("Strike damage cannot be negative.");
 		target.curState().setHitPoints(Math.max(0,target.curState().getHitPoints()-damage));
+		EncounterHealth.recordKnockout(target);
 		return ActionOutcome.completed(true,0);
 	}
 

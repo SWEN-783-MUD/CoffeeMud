@@ -105,7 +105,7 @@ public final class ActionResolver
 		}
 		if(encounter.getCurrentParticipant()!=participant)
 			return ValidationResult.rejected(Code.NOT_YOUR_TURN,"Wait for your turn.");
-		if(participant.getMob().curState().getHitPoints()<=0
+		if(EncounterHealth.isKnockedOut(participant.getMob()) || participant.getMob().curState().getHitPoints()<=0
 		|| !CMLib.flags().isAliveAwakeMobileUnbound(participant.getMob(),true))
 			return ValidationResult.rejected(Code.UNABLE_TO_ACT,"You cannot act right now.");
 		if(cost<0)
