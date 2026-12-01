@@ -147,9 +147,9 @@ public class EncounterNpcTurnTest extends StdTest
 		{
 			f.alice.getMob().curState().setHitPoints(1);
 			f.room.tasks.get(0).run();
-			check(f.alice.getMob().curState().getHitPoints()==0
-				&& f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE && f.room.tasks.size()==1,
-				"All players down must pause without spinning through NPC-only rounds");
+			check(f.alice.getMob().curState().getHitPoints()==1
+				&& f.encounter.getState()==GeneralEncounter.State.COMPLETED && f.manager.getEncounter()==null && f.room.tasks.size()==1,
+				"All players down without a rescuer must resolve defeat without NPC-only round loops");
 		}
 	}
 

@@ -46,6 +46,10 @@ public class EncounterManager
 	private EncounterSetup setup;
 	/** One queued/running NPC turn; identity invalidation makes old callbacks inert. */
 	private NpcTurnController npcTurn;
+	/** Reset scope is exactly this encounter's admitted enemies, never the whole area. */
+	private List<EncounterEnemySnapshot> enemyStarts=Collections.emptyList();
+	/** Last failed defeat precondition, to avoid repeating the same diagnostic. */
+	private String defeatBlockReason;
 	/** Prototype decisions are separate from scheduling and resource accounting. */
 	private final NpcCombatPolicy npcPolicy=new NpcCombatPolicy();
 	/** NPC and player actions use the same common prerequisite/effect pipeline. */
@@ -174,6 +178,7 @@ public class EncounterManager
 			addPresentPartyMembers(participants,player,parties,Collections.<MOB>emptySet());
 			participants.add(new EncounterParticipant(target));
 			encounter = new GeneralEncounter(participants);
+			captureEnemyStarts(encounter);
 			stopNativeCombat(participants);
 			return true;
 		});
@@ -291,6 +296,7 @@ public class EncounterManager
 				addPresentPartyMembers(participants,opener,parties,rejectedArrivals);
 				participants.add(new EncounterParticipant(target));
 				encounter = new GeneralEncounter(participants);
+				captureEnemyStarts(encounter);
 				stopNativeCombat(participants);
 				return true;
 			});
@@ -532,6 +538,8 @@ public class EncounterManager
 			encounter=null;
 			setup=null;
 			npcTurn=null;
+			enemyStarts=Collections.emptyList();
+			defeatBlockReason=null;
 			return true;
 		});
 	}
@@ -606,6 +614,8 @@ public class EncounterManager
 			encounter = null;
 			setup = null;
 			npcTurn = null;
+			enemyStarts=Collections.emptyList();
+			defeatBlockReason=null;
 			return true;
 		});
 	}
@@ -614,9 +624,9 @@ public class EncounterManager
 	 * Continues automatic turn work after activation, resume or action resolution.
 	 * This is called after the resolver releases its reentrancy guard. Downed
 	 * participants are skipped without retaining an actionable turn. If every
-	 * player is down, pause rather than scheduling an infinite NPC-only round loop.
-	 * TODO MUD-3.10: connect that pause to rescue eligibility, deadline and defeat.
-	 * Victory is checked before a party-down pause; rescue/defeat remain separate.
+	 * player is down, resolve defeat unless an outside teammate could rescue them.
+	 * Victory takes priority over defeat when no enemies remain standing.
+	 * Rescue timing/admission is still deferred; eligible outsiders keep a pause.
 	 * @param current encounter that may still own this room's slot
 	 */
 	public synchronized void continueTurns(final GeneralEncounter current)
@@ -650,16 +660,19 @@ public class EncounterManager
 				finishVictory(current);
 				return;
 			}
-			if(current.getState()!=GeneralEncounter.State.ACTIVE)
-				return; // A rescue pause cannot resume merely because health was inspected.
 			if(hasPlayers && !standingPlayer)
 			{
-				awaitRescue(current);
-				for(final EncounterParticipant member : current.getParticipants())
-					if(!member.getMob().isMonster())
-						member.getMob().tell("Combat is paused: all enrolled players are down. Rescue resolution is not implemented yet.");
+				if(!hasEligibleRescuer(current))
+					finishDefeat(current);
+				else
+				if(awaitRescue(current))
+					for(final EncounterParticipant member : current.getParticipants())
+						if(!member.getMob().isMonster())
+							member.getMob().tell("Combat is paused: an outside teammate could rescue you. Rescue timing and admission are not implemented yet.");
 				return;
 			}
+			if(current.getState()!=GeneralEncounter.State.ACTIVE)
+				return; // A rescue pause cannot resume merely because health was inspected.
 			// Bound the scan even for malformed fixtures with nobody eligible.
 			for(int count=0;count<current.getParticipants().size();count++)
 			{
@@ -683,6 +696,150 @@ public class EncounterManager
 	}
 
 	/**
+	 * Captures reset scope before the first action can damage or displace enemies.
+	 * Called under manager/party admission locks for both production and fixture
+	 * registration. Late admission currently adds only players, not new enemies.
+	 * @param current newly registered encounter whose initial enemies are captured
+	 */
+	private void captureEnemyStarts(final Encounter current)
+	{
+		final List<EncounterEnemySnapshot> starts=new ArrayList<EncounterEnemySnapshot>();
+		for(final EncounterParticipant member : current.getParticipants())
+			if(member.getMob().isMonster())
+				starts.add(new EncounterEnemySnapshot(member.getMob()));
+		enemyStarts=Collections.unmodifiableList(starts);
+		defeatBlockReason=null;
+	}
+
+	/**
+	 * Checks living online outside teammates using Area identity as the temporary
+	 * dungeon-instance boundary. Rescue proximity is not limited to adjacent rooms.
+	 * TODO MUD-3.10: replace the retained pause with a fixed rescue deadline and
+	 * next-round rescuer admission; ordinary late joining remains disabled.
+	 * @param current owned encounter whose live party rosters supply candidates
+	 * @return whether anyone currently qualifies for a future rescue attempt
+	 */
+	private boolean hasEligibleRescuer(final GeneralEncounter current)
+	{
+		for(final MOB candidate : outsidePartyMembers(current))
+			if(!candidate.isMonster() && !candidate.amDestroyed() && !candidate.amDead()
+			&& candidate.curState().getHitPoints()>0 && !EncounterHealth.isKnockedOut(candidate)
+			&& !CMLib.flags().isSleeping(candidate) && candidate.location()!=null
+			&& candidate.location().getArea()==room.getArea())
+				return true;
+		return false;
+	}
+
+	/**
+	 * Resolves the temporary world-spawn entrance without moving anyone.
+	 * Kept overridable so fixtures and later world-instance providers can supply
+	 * a deterministic entrance without rewriting global server configuration.
+	 * @return defeat destination, or null when the stub cannot resolve START
+	 */
+	protected Room getDefeatEntrance()
+	{
+		return EncounterRecoveryStubs.getDungeonEntrance(room);
+	}
+
+	/**
+	 * Pauses and reports an invalid destination/snapshot before partial recovery.
+	 * The owner can retry continueTurns after fixing the configuration. Repeated
+	 * checks do not repeat the same diagnostic or grant HP/reset enemies.
+	 * @param current owned downed-party encounter
+	 * @param reason specific precondition preventing a safe defeat commit
+	 */
+	private void blockDefeat(final GeneralEncounter current, final String reason)
+	{
+		awaitRescue(current);
+		if(reason.equals(defeatBlockReason))
+			return;
+		defeatBlockReason=reason;
+		for(final EncounterParticipant member : current.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().tell("Defeat recovery is blocked: "+reason);
+	}
+
+	/**
+	 * Performs one owner-checked defeat commit when all players are down and no
+	 * eligible outside rescuer remains. All destinations and enemy snapshots are
+	 * checked before any HP/location mutation. Only enrolled players move, without
+	 * followers or mounts; only captured enemies reset, including those already KO.
+	 * Earlier cleared rooms, outside teammates, inventories and XP are untouched.
+	 * @param current active or paused encounter whose defeat should be resolved
+	 * @return whether recovery, enemy reset and room-slot cleanup committed
+	 */
+	public synchronized boolean finishDefeat(final GeneralEncounter current)
+	{
+		if(current==null || encounter!=current
+		|| (current.getState()!=GeneralEncounter.State.ACTIVE && current.getState()!=GeneralEncounter.State.AWAITING_RESCUE))
+			return false;
+		synchronized(current)
+		{
+			boolean hasPlayers=false;
+			boolean enemyStanding=false;
+			for(final EncounterParticipant member : current.getParticipants())
+			{
+				if(member.getMob().isMonster())
+					enemyStanding|=isStanding(member);
+				else
+				{
+					hasPlayers=true;
+					if(isStanding(member))
+						return false;
+				}
+			}
+			if(!hasPlayers || !enemyStanding || hasEligibleRescuer(current))
+				return false;
+			final Room entrance=getDefeatEntrance();
+			if(entrance==null || entrance.amDestroyed())
+			{
+				blockDefeat(current,"the dungeon entrance/world spawn is unavailable.");
+				return false;
+			}
+			for(final EncounterEnemySnapshot start : enemyStarts)
+				if(!start.canRestore())
+				{
+					blockDefeat(current,"an enrolled enemy's original reset state is unavailable.");
+					return false;
+				}
+			for(final EncounterParticipant member : current.getParticipants())
+				if(!member.getMob().isMonster() && (member.getMob().amDestroyed() || member.getMob().amDead()))
+				{
+					blockDefeat(current,"an enrolled player is no longer available for knockout recovery.");
+					return false;
+				}
+			final boolean completed=CMLib.parties().commitEncounterChange(() -> {
+				// Roster/session state may change while destination validation runs.
+				// Recheck under the same character lock as the recovery commit.
+				if(hasEligibleRescuer(current))
+				{
+					awaitRescue(current);
+					return false;
+				}
+				for(final EncounterEnemySnapshot start : enemyStarts)
+					start.restore();
+				for(final EncounterParticipant member : current.getParticipants())
+					if(!member.getMob().isMonster())
+					{
+						final MOB player=member.getMob();
+						EncounterHealth.recoverPlayer(player);
+						player.setVictim(null);
+						player.setRiding(null);
+						entrance.bringMobHere(player,false);
+					}
+				// The party character monitor is reentrant; reuse the standard activity,
+				// action and scheduled-ticket cleanup while keeping this outcome atomic.
+				return completeEncounter(current);
+			});
+			if(completed)
+				for(final EncounterParticipant member : current.getParticipants())
+					if(!member.getMob().isMonster())
+						member.getMob().tell("Defeat. You return to the entrance with 1 HP; this encounter's enemies have reset.");
+			return completed;
+		}
+	}
+
+	/**
 	 * Resolves victory once, preserving room terrain, NPC defeat and player HP.
 	 * Called under manager and encounter locks after all enrolled NPCs are down.
 	 * Only downed players recover to one HP; generic completion intentionally does
@@ -693,7 +850,8 @@ public class EncounterManager
 	private void finishVictory(final GeneralEncounter current)
 	{
 		for(final EncounterParticipant member : current.getParticipants())
-			EncounterHealth.recoverPlayer(member.getMob());
+			if(EncounterHealth.recoverPlayer(member.getMob()))
+				member.getMob().tell("You regain consciousness with 1 HP.");
 		if(completeEncounter(current))
 			for(final EncounterParticipant member : current.getParticipants())
 				if(!member.getMob().isMonster())
@@ -804,6 +962,7 @@ public class EncounterManager
 			return false;
 		return CMLib.parties().commitEncounterChange(() -> {
 			encounter = newEncounter;
+			captureEnemyStarts(newEncounter);
 			return true;
 		});
 	}
@@ -825,6 +984,8 @@ public class EncounterManager
 			encounter = null;
 			setup = null;
 			npcTurn = null;
+			enemyStarts=Collections.emptyList();
+			defeatBlockReason=null;
 			return true;
 		});
 	}

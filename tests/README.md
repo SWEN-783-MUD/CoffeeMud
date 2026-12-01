@@ -137,3 +137,5 @@ other combat actions, and cross-room enrollment tracking remain separate work.
 `EncounterNpcTurnTest` uses captured scheduler callbacks to verify consecutive NPC turns, shared Strike/resource accounting, deterministic targeting, legal-action fallback, incapacitated/downed NPC skips, pause/resume and replacement invalidation, duplicate/previous-round callbacks and an all-players-down pause.
 
 `EncounterVictoryTest` walks through NPC-caused player knockout and ally victory, verifying movement/wake/action restrictions, informational access, native HP-regeneration isolation, one-HP recovery, conscious-player HP preservation, unchanged party/terrain/exits, defeated-NPC persistence during the server run, stale work invalidation and a subsequent encounter.
+
+`EncounterDefeatTest` covers NPC-caused party defeat, shared entrance relocation at one HP, full-HP/original-room reset of only admitted enemies, preservation of earlier clears/outside teammates/terrain/party, duplicate/stale work, retrying a missing entrance, and retaining a rescue pause while an eligible outsider remains.

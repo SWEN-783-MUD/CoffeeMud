@@ -5,7 +5,7 @@ import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMClass;
 
 /**
- * Shared minimal KO/recovery operations for encounter-owned HP.
+ * Shared minimal KO, player recovery and enemy-reset operations for encounter-owned HP.
  * These operations do not dispatch native death, create corpses, grant XP,
  * relocate characters or change party membership. Calls run under owner locks;
  * native engine permission checks can inspect the attached effect without them.
@@ -53,10 +53,29 @@ public final class EncounterHealth
 	}
 
 	/**
+	 * Resets a surviving enemy object for an encounter retry without native respawn.
+	 * The owner validates every snapshot first and relocates the NPC separately.
+	 * @param mob enrolled NPC whose encounter knockout should be cleared
+	 * @param fullHitPoints positive maximum HP captured before the encounter
+	 * @throws IllegalArgumentException if this is not a restorable NPC/HP value
+	 */
+	public static void resetEnemy(final MOB mob, final int fullHitPoints)
+	{
+		if(!mob.isMonster() || mob.amDestroyed() || mob.amDead() || fullHitPoints<=0)
+			throw new IllegalArgumentException("Enemy reset requires a living NPC object and positive full HP.");
+		final Ability knockout=mob.fetchEffect(KNOCKOUT_EFFECT);
+		if(knockout!=null)
+			mob.delEffect(knockout);
+		mob.setVictim(null);
+		mob.curState().setHitPoints(fullHitPoints);
+		mob.recoverPhyStats();
+	}
+
+	/**
 	 * Wakes an enrolled downed player at exactly one HP after a resolved outcome.
 	 * Conscious players retain their current HP and unrelated effects. NPCs are
-	 * deliberately excluded: victory must not revive defeated enemies. Future
-	 * defeat handling can call this same operation before entrance relocation.
+	 * deliberately excluded: victory must not revive defeated enemies. Defeat
+	 * handling uses this same operation before entrance relocation.
 	 * @param mob enrolled character whose player recovery should be considered
 	 * @return whether this call performed one-time player recovery
 	 */
@@ -70,7 +89,7 @@ public final class EncounterHealth
 			mob.delEffect(knockout);
 		mob.curState().setHitPoints(1);
 		mob.recoverPhyStats();
-		mob.tell("You regain consciousness with 1 HP.");
+		// Outcome owners announce after releasing the party character lock.
 		return true;
 	}
 }
