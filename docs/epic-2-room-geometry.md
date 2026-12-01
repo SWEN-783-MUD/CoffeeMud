@@ -220,9 +220,9 @@ commands.
 This uses the merged Epic 3 initiation and turn-management rules. A living
 teammate who is already in the room can be enrolled and placed even if they
 are asleep or immobilized.
-The room manager retains lifecycle ownership. Stride uses the encounter's
-turn state. Connecting Stride to the shared action resolver is the next
-integration step.
+Stride, Strike, and End Turn use the same action resolver. Spending the
+last action hands off to the next participant, including a scheduled guard
+turn. Type `ENDTURN` to pass with actions remaining.
 
 ## Compare sight modes
 

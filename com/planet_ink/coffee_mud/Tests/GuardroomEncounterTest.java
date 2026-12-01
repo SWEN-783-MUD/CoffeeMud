@@ -1,12 +1,14 @@
 package com.planet_ink.coffee_mud.Tests;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import com.planet_ink.coffee_mud.Areas.interfaces.Area;
+import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
@@ -16,6 +18,7 @@ import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
 import com.planet_ink.coffee_mud.Common.interfaces.Session;
 import com.planet_ink.coffee_mud.Exits.interfaces.Exit;
+import com.planet_ink.coffee_mud.Locales.StdRoom;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
@@ -63,7 +66,8 @@ public class GuardroomEncounterTest extends StdTest
 		area.setName("Tactics" + suffix);
 		final Room westHall = room(area, "West Hall");
 		final Room southHall = room(area, "South Hall");
-		final Room guardroom = room(area, "Guardroom");
+		final ScheduledRoom guardroom = new ScheduledRoom();
+		nameRoom(guardroom, area, "Guardroom");
 		final MOB guard = CMClass.getMOB("StdMOB");
 		final String oldArea = System.setProperty(AREA_PROPERTY, area.Name());
 		final String oldGuardroom = System.setProperty(GUARDROOM_PROPERTY, guardroom.roomID());
@@ -84,10 +88,11 @@ public class GuardroomEncounterTest extends StdTest
 				TestPlayer bob = new TestPlayer("Bob" + suffix, westHall))
 			{
 				final String survey = checkSurvey(manager, bob, guard, westHall);
-				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard);
+				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard, guardroom.tasks);
 				check(survey.contains(plainText(TacticalEncounterText.renderTerrain(layout))),
 					"Survey and combat must use the same terrain, walls and coordinates");
 				checkManualOpening(manager, alice, bob, guard, southHall, layout);
+				checkRescue(guardroom, alice, bob, westHall);
 				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
 				checkDefaultRoom(westHall, guardroom, guard, layout, suffix);
 			}
@@ -178,7 +183,7 @@ public class GuardroomEncounterTest extends StdTest
 	}
 
 	private static TacticalLayout checkPartyArrival(final EncounterManager manager, final TestPlayer alice,
-													final TestPlayer bob, final MOB guard)
+													final TestPlayer bob, final MOB guard, final List<Runnable> tasks)
 	{
 		check(alice.command("PARTY", "CREATE").contains("You created a party"), "Alice should create a party");
 		follow(alice, bob);
@@ -202,6 +207,7 @@ public class GuardroomEncounterTest extends StdTest
 			"The live encounter should use the authored guardroom terrain and wall");
 
 		checkMovementTurn(encounter, alice, bob);
+		checkGuardHandoff(encounter, alice, bob, tasks);
 		finish(manager, encounter);
 		check(Boolean.FALSE.equals(browserSnapshot(alice).get("active")), "The closed encounter should clear the browser view");
 		manager.setEntryTrigger(null);
@@ -293,6 +299,34 @@ public class GuardroomEncounterTest extends StdTest
 		checkBrowserMap(bob, bob.command("TACTICALMAP"));
 		check(encounter.meleeTerrain(leader, encounter.getParticipants().get(2)).orElse(null) == TacticalMelee.Result.CLEAR,
 			"Terrain results should use the new position even when the target is outside ordinary melee reach");
+	}
+
+	private static void checkGuardHandoff(final GeneralEncounter encounter, final TestPlayer alice,
+										   final TestPlayer bob, final List<Runnable> tasks)
+	{
+		final EncounterParticipant leader = encounter.getParticipants().get(0);
+		final EncounterParticipant ally = encounter.getParticipants().get(1);
+		final EncounterParticipant guard = encounter.getParticipants().get(2);
+		alice.getMob().curState().setHitPoints(20);
+		bob.getMob().curState().setHitPoints(20);
+
+		check(bob.command("STRIDE", "A1").contains("Stride to A1")
+			&& bob.command("STRIDE", "A2").contains("Stride to A2"), "Bob should spend his first two actions moving");
+		check(tasks.isEmpty(), "The guard should wait while Bob has an action left");
+		check(bob.command("STRIDE", "A3").contains("Stride to A3") && tasks.size() == 1
+			&& encounter.getCurrentParticipant() == guard, "The last Stride should schedule exactly one guard turn");
+		checkResources(encounter, ally, "A3", 0, 0);
+
+		final Runnable guardTurn = tasks.get(0);
+		guardTurn.run();
+		guardTurn.run();
+		check(encounter.getRound() == 2 && encounter.getCurrentParticipant() == leader
+			&& alice.getMob().curState().getHitPoints() == 17 && tasks.size() == 1,
+			"The scheduled guard should act once and return control for round two");
+		checkResources(encounter, leader, "A4", 3, 0);
+
+		check(alice.command("ENDTURN").contains("You ended your turn") && encounter.getCurrentParticipant() == ally
+			&& leader.getActionsRemaining() == 0, "ENDTURN should hand off even with all three actions remaining");
 	}
 
 	private static void checkCombatEntrances(final TestPlayer viewer)
@@ -444,6 +478,40 @@ public class GuardroomEncounterTest extends StdTest
 		finish(manager, unknown);
 	}
 
+	private static void checkRescue(final ScheduledRoom room, final TestPlayer alice, final TestPlayer bob, final Room westHall)
+	{
+		westHall.bringMobHere(bob.getMob(), false);
+		alice.getMob().curState().setHitPoints(1);
+		int nextTask = room.tasks.size();
+
+		alice.command("KILL", "Guard");
+		final GeneralEncounter encounter = (GeneralEncounter)room.getEncounterManager().getEncounter();
+		final EncounterParticipant opener = encounter.getParticipants().get(0);
+		final GridCoordinate originalTile = encounter.positionOf(opener).get();
+		check(alice.command("ENDTURN").contains("You ended your turn"), "The opener should hand off to the guard");
+		room.tasks.get(nextTask++).run();
+		check(encounter.getState() == GeneralEncounter.State.AWAITING_RESCUE
+			&& room.tasks.size() == nextTask + 1, "The guard should knock out Alice and schedule one rescue deadline");
+		check(originalTile.equals(encounter.positionOf(opener).orElse(null)) && encounter.getCurrentParticipant() == null,
+			"The paused encounter should keep Alice on her tile without an active turn");
+
+		final int pausedRound = encounter.getRound();
+		final Runnable deadline = room.tasks.get(nextTask++);
+		check(bob.command("EAST").contains("Rescue succeeded"), "A teammate should be able to rescue by walking in");
+		deadline.run();
+		check(encounter.getState() == GeneralEncounter.State.ACTIVE && encounter.getRound() == pausedRound + 1
+			&& room.tasks.size() == nextTask + 1, "Rescue should open a new round and invalidate the old deadline");
+		checkPlacement(encounter, 2, bob.getMob(), Directions.WEST, "A2");
+		room.tasks.get(nextTask).run();
+		check(bob.command("STRIDE", "A3").contains("Stride to A3")
+			&& bob.command("TACTICALMAP").contains(originalTile.label() + "] (#1) (unconscious)"),
+			"The rescuer should be able to act on the grid while the fallen player keeps their tile");
+
+		finish(room.getEncounterManager(), encounter);
+		check(EncounterHealth.recoverPlayer(alice.getMob()),
+			"Recover the fixture player before testing another opening");
+	}
+
 	private static void checkFullEntrance(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
 										  final Room westHall, final MOB guard, final String suffix)
 	{
@@ -557,13 +625,32 @@ public class GuardroomEncounterTest extends StdTest
 		check(member.getMob().amFollowing() == leader.getMob(), member.getMob().Name() + " should follow the leader. " + response);
 	}
 
+	/** Captures live encounter callbacks so the test can run guard turns without sleeping. */
+	private static final class ScheduledRoom extends StdRoom
+	{
+		private final List<Runnable> tasks = new ArrayList<>();
+		private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> tasks.add(task));
+
+		/** {@inheritDoc} */
+		@Override
+		public EncounterManager getEncounterManager()
+		{
+			return owner;
+		}
+	}
+
 	private static Room room(final Area area, final String name)
 	{
 		final Room room = CMClass.getLocale("StdRoom");
+		nameRoom(room, area, name);
+		return room;
+	}
+
+	private static void nameRoom(final Room room, final Area area, final String name)
+	{
 		room.setArea(area);
 		room.setRoomID(area.Name() + "#" + name);
 		room.setDisplayText(name);
-		return room;
 	}
 
 	private static void connect(final Room hall, final int outward, final Room room, final int entry)

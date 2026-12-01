@@ -15,24 +15,20 @@ import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.ParticipantStatus;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.party.ExplorationContext;
 import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
-import com.planet_ink.coffee_mud.core.tactical.GridTerrain;
-import com.planet_ink.coffee_mud.core.tactical.StridePathfinder;
-import com.planet_ink.coffee_mud.core.tactical.StridePreview;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalSight;
-import com.planet_ink.coffee_mud.core.tactical.TerrainMovement;
-import com.planet_ink.coffee_mud.core.tactical.TerrainMovement.StepResult;
 
 /**
  * Owns enrollment snapshots, combat phase, round order and per-turn resources.
- * Participant order is supplied by setup; this class does not roll initiative,
- * perform placement, admit late joiners or choose NPC actions. New participants
- * can be appended during pending setup or validated paused rescue, under the
- * manager's admission policy. Ordinary late joining remains disabled.
+ * Setup supplies participant order and the initial board. The encounter can
+ * append participants during pending setup or place an accepted rescue batch
+ * on the board under the manager's admission policy. Ordinary late joining
+ * remains disabled.
  *
  * <p>Combat mutations synchronize on this encounter. Phase and membership are
  * volatile so party restriction checks can read them without reversing lock
@@ -76,65 +72,6 @@ public class GeneralEncounter implements Encounter
 	/** Separate from the reentrant monitor: rejects nested action submissions. */
 	private boolean resolvingAction;
 
-	/** The result of resolving one Stride action. */
-	public static final class StrideResult
-	{
-		/** Why the move did or did not take place. */
-		public enum Status
-		{
-			/** The participant moved and spent one action. */
-			MOVED,
-			/** The character is outside a tactical encounter. */
-			NO_ENCOUNTER,
-			/** The participant has no active turn in this encounter. */
-			NOT_YOUR_TURN,
-			/** The character cannot move. */
-			CANNOT_MOVE,
-			/** The requested tile is already the participant's position. */
-			ALREADY_THERE,
-			/** The destination is missing or blocks movement. */
-			INVALID_DESTINATION,
-			/** Another participant occupies the requested tile. */
-			OCCUPIED_DESTINATION,
-			/** The destination cannot be reached within the movement allowance. */
-			UNREACHABLE
-		}
-
-		private final Status status;
-		private final int feet;
-		private final StepResult terrainFailure;
-
-		StrideResult(final Status status, final int feet)
-		{
-			this(status, feet, null);
-		}
-
-		private StrideResult(final Status status, final int feet, final StepResult terrainFailure)
-		{
-			this.status = status;
-			this.feet = feet;
-			this.terrainFailure = terrainFailure;
-		}
-
-		/** @return the terrain blocking a direct step when no route was found, if known */
-		public Optional<StepResult> terrainFailure()
-		{
-			return Optional.ofNullable(terrainFailure);
-		}
-
-		/** @return the outcome of the action */
-		public Status status()
-		{
-			return status;
-		}
-
-		/** @return the distance covered in feet, or zero on rejection */
-		public int distanceFeet()
-		{
-			return feet;
-		}
-	}
-
 	/**
 	 * Creates a pending encounter with a snapshot of the initial participants.
 	 *
@@ -168,6 +105,20 @@ public class GeneralEncounter implements Encounter
 		sight = new TacticalSight(placement.layout());
 		melee = new TacticalMelee(placement.layout());
 		occupancy = placement;
+	}
+
+	static boolean placeAtStart(final EncounterOccupancy<EncounterParticipant> board,
+								final TacticalRoomLayout layout, final EncounterParticipant participant)
+	{
+		final ExplorationContext approach = participant.getApproach();
+		final MOB character = participant.getMob();
+		final int entry = (approach != null) && (approach.room == character.location())
+			? approach.entrySide : ExplorationContext.UNKNOWN_ENTRY;
+
+		for(final GridCoordinate tile : layout.startsFor(entry, character.isMonster()))
+			if(board.place(participant, tile) == EncounterOccupancy.Placement.PLACED)
+				return true;
+		return false;
 	}
 
 	/** @return the fixed room layout including entrance areas, or null for a non-tactical encounter */
@@ -299,51 +250,17 @@ public class GeneralEncounter implements Encounter
 			turn == observer ? observer.getActionsRemaining() : -1));
 	}
 
-	synchronized StrideResult stride(final EncounterParticipant mover, final GridCoordinate destination,
-									final int speedFeet, final Set<EncounterParticipant> allies)
+	// Called by tactical actions while the resolver holds this encounter's monitor.
+	EncounterOccupancy<EncounterParticipant> tacticalOccupancy()
 	{
-		if((mover != getCurrentParticipant()) || (mover.getActionsRemaining() == 0))
-			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
+		return occupancy;
+	}
 
-		final GridCoordinate from = occupancy.positionOf(mover).orElse(null);
-		if((from == null) || unconscious.contains(mover))
-			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
-		if(from.equals(destination))
-			return new StrideResult(StrideResult.Status.ALREADY_THERE, 0);
-
-		final GridTerrain terrain = occupancy.layout().terrainAt(destination).orElse(null);
-		if((terrain == null) || terrain.blocksMovement())
-			return new StrideResult(StrideResult.Status.INVALID_DESTINATION, 0);
-		if(occupancy.occupantAt(destination).isPresent())
-			return new StrideResult(StrideResult.Status.OCCUPIED_DESTINATION, 0);
-
-		// Check knockout and occupancy under the same lock as the move.
-		final Set<EncounterParticipant> passableOccupants = new HashSet<>();
-		for(final EncounterParticipant ally : allies)
-		{
-			final MOB character = ally.getMob();
-			if(unconscious.contains(ally) || (CMLib.flags().isStanding(character) && CMLib.flags().isAliveAwakeMobileUnbound(character, true)))
-				passableOccupants.add(ally);
-		}
-
-		final int diagonals = mover.getDiagonalCount();
-		final List<GridCoordinate> steps = StridePathfinder.find(occupancy, mover, destination, diagonals, speedFeet,
-			passableOccupants);
-		if(steps.isEmpty())
-		{
-			// An adjacent blocked step can explain a failed search without guessing why a longer route failed.
-			final StepResult direct = TerrainMovement.checkStep(occupancy.layout(), from, destination);
-			return new StrideResult(StrideResult.Status.UNREACHABLE, 0, direct.blockingTile().isPresent() || direct.blockingEdge().isPresent() ? direct : null);
-		}
-
-		final StridePreview.Result preview = StridePreview.checkRoute(occupancy, mover, steps, diagonals, passableOccupants);
-		if(!preview.isAllowed() || (preview.distanceFeet().getAsInt() > speedFeet)
-		|| !occupancy.relocate(mover, from, destination))
-			return new StrideResult(StrideResult.Status.UNREACHABLE, 0);
-
-		// The same encounter lock guards the turn, its resources, and relocation.
-		spendActions(mover, 1, false, preview.diagonalsAfterRoute().getAsInt() - diagonals);
-		return new StrideResult(StrideResult.Status.MOVED, preview.distanceFeet().getAsInt());
+	boolean canPassAlly(final EncounterParticipant ally)
+	{
+		final MOB character = ally.getMob();
+		return unconscious.contains(ally)
+			|| (CMLib.flags().isStanding(character) && CMLib.flags().isAliveAwakeMobileUnbound(character, true));
 	}
 
 	/**
@@ -543,7 +460,8 @@ public class GeneralEncounter implements Encounter
 
 	/**
 	 * Admits a validated rescue batch and resumes at a new round boundary.
-	 * Existing initiative order and knockout states remain unchanged. Equal stub
+	 * Existing initiative order, positions and knockout states are preserved. A
+	 * tactical rescue requires legal starting tiles for the entire batch. Equal stub
 	 * initiative places rescuers after existing participants in arrival order;
 	 * TODO MUD-3.3: insert new rolls using the real initiative/tie provider.
 	 * Only the manager may grant rescue admission/deadline eligibility. This does
@@ -565,6 +483,9 @@ public class GeneralEncounter implements Encounter
 					return false;
 			copy.add(rescuer);
 		}
+		if((occupancy != null) && !placeRescuers(rescuers))
+			return false;
+
 		for(final EncounterParticipant existing : participants)
 			existing.endTurn(); // Frozen actions do not carry across a rescue boundary.
 		participants=Collections.unmodifiableList(copy);
@@ -572,6 +493,21 @@ public class GeneralEncounter implements Encounter
 		currentParticipantIndex=0;
 		state=State.ACTIVE;
 		getCurrentParticipant().beginTurn();
+		return true;
+	}
+
+	private boolean placeRescuers(final List<EncounterParticipant> rescuers)
+	{
+		for(int i = 0; i < rescuers.size(); i++)
+		{
+			if(placeAtStart(occupancy, roomLayout, rescuers.get(i)))
+				continue;
+
+			// Membership is still unpublished. Undo tentative placements if the batch cannot fit.
+			for(final EncounterParticipant placed : rescuers.subList(0, i))
+				occupancy.release(placed);
+			return false;
+		}
 		return true;
 	}
 

@@ -9,6 +9,7 @@ public final class ActionOutcome
 	private final boolean endTurn;
 	private final boolean attack;
 	private final int diagonalSteps;
+	private final String feedback;
 
 	/**
 	 * Creates immutable execution metadata; resource application belongs to the resolver.
@@ -16,10 +17,11 @@ public final class ActionOutcome
 	 * @param endTurn whether shared follow-up should end the turn
 	 * @param attack whether execution counts as an attack, including a miss
 	 * @param diagonalSteps actual diagonal steps taken
+	 * @param feedback optional success feedback
 	 * @throws IllegalArgumentException if diagonal usage is negative
 	 */
 	private ActionOutcome(final ValidationResult validation, final boolean endTurn,
-			final boolean attack, final int diagonalSteps)
+			final boolean attack, final int diagonalSteps, final String feedback)
 	{
 		this.validation=Objects.requireNonNull(validation,"validation");
 		if(diagonalSteps<0)
@@ -27,6 +29,7 @@ public final class ActionOutcome
 		this.endTurn=endTurn;
 		this.attack=attack;
 		this.diagonalSteps=diagonalSteps;
+		this.feedback=Objects.requireNonNull(feedback,"feedback");
 	}
 
 	/**
@@ -47,7 +50,19 @@ public final class ActionOutcome
 	 */
 	public static ActionOutcome completed(final boolean attack, final int diagonalSteps)
 	{
-		return new ActionOutcome(ValidationResult.valid(),false,attack,diagonalSteps);
+		return completed(attack,diagonalSteps,"");
+	}
+
+	/**
+	 * Reports successful execution with optional player feedback.
+	 * @param attack whether to increment the turn's attack count
+	 * @param diagonalSteps actual diagonal steps to add to the turn's movement count
+	 * @param feedback localized success message, or the empty string
+	 * @return successful outcome with the supplied usage and feedback
+	 */
+	public static ActionOutcome completed(final boolean attack, final int diagonalSteps, final String feedback)
+	{
+		return new ActionOutcome(ValidationResult.valid(),false,attack,diagonalSteps,feedback);
 	}
 
 	/**
@@ -57,7 +72,7 @@ public final class ActionOutcome
 	 */
 	public static ActionOutcome endTurn()
 	{
-		return new ActionOutcome(ValidationResult.valid(),true,false,0);
+		return new ActionOutcome(ValidationResult.valid(),true,false,0,"");
 	}
 
 	/**
@@ -70,7 +85,7 @@ public final class ActionOutcome
 	{
 		if(validation.isValid())
 			throw new IllegalArgumentException("A rejected outcome requires failed validation.");
-		return new ActionOutcome(validation,false,false,0);
+		return new ActionOutcome(validation,false,false,0,"");
 	}
 
 	/**
@@ -98,4 +113,9 @@ public final class ActionOutcome
 	 * @return nonnegative diagonal steps added to the turn
 	 */
 	public int getDiagonalSteps() { return diagonalSteps; }
+	/**
+	 * Returns feedback produced by the action.
+	 * @return success message if supplied, the rejection reason on failure, or empty
+	 */
+	public String getFeedback() { return isSuccessful()?feedback:validation.getReason(); }
 }

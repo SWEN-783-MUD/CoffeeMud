@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.planet_ink.coffee_mud.Areas.interfaces.Area;
+import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
@@ -92,13 +93,14 @@ public class TacticalAcceptanceTest extends StdTest
 			try
 			{
 				checkVisibility(alice, bob, carol, secondGuard, lookout, occupancy);
-				checkKnockout(alice, bob, encounter, opener, ally, occupancy);
-				checkDefeat(alice, carol, encounter, opener, guard);
+				checkKnockout(alice, bob, manager, encounter, opener, ally, occupancy);
+				checkDefeat(alice, carol, manager, encounter, opener, guard);
 			}
 			finally
 			{
 				manager.completeEncounter(encounter);
 			}
+			checkRescuePlacementRollback(alice.getMob(), secondGuard, bob.getMob(), carol.getMob());
 			return null;
 		}
 		catch(final AssertionError | Exception error)
@@ -218,7 +220,8 @@ public class TacticalAcceptanceTest extends StdTest
 			"A concealed selector should have the same response as an unknown one");
 	}
 
-	private static void checkKnockout(final TestPlayer alice, final TestPlayer bob, final GeneralEncounter encounter,
+	private static void checkKnockout(final TestPlayer alice, final TestPlayer bob, final EncounterManager manager,
+										   final GeneralEncounter encounter,
 									   final EncounterParticipant opener, final EncounterParticipant ally,
 									   final EncounterOccupancy<EncounterParticipant> occupancy)
 	{
@@ -233,7 +236,9 @@ public class TacticalAcceptanceTest extends StdTest
 
 		final TacticalTextUpdates updates = new TacticalTextUpdates();
 		updates.poll(alice.getMob());
-		check(encounter.setUnconscious(ally, true), "The tactical state should accept the confirmed knockout");
+		bob.getMob().curState().setHitPoints(0);
+		manager.continueTurns(encounter);
+		check(EncounterHealth.isKnockedOut(bob.getMob()), "The manager should record the player's knockout");
 		check(updates.poll(alice.getMob()).contains("fell unconscious"), "Visible knockout should reach scrolling text");
 		final String unconsciousMap = alice.command("TACTICALMAP");
 		check(unconsciousMap.contains("[B2] (#2) (unconscious)") && unconsciousMap.contains("Guard [D2] (#4)"),
@@ -247,18 +252,23 @@ public class TacticalAcceptanceTest extends StdTest
 			"The fixture should put the ally alongside an enemy at the next diagonal");
 		check(alice.command("STRIDE", "D3").contains("Stride to D3 (5 ft)"),
 			"The unconscious ally should provide diagonal clearance beside the guard");
-		check(encounter.setUnconscious(ally, false) && !alice.command("TACTICALMAP").contains("(unconscious)"),
+		check(EncounterHealth.recoverPlayer(bob.getMob()), "The fixture should recover the confirmed knockout");
+		manager.continueTurns(encounter);
+		check(!alice.command("TACTICALMAP").contains("(unconscious)") && encounter.positionOf(ally).get().label().equals("C3"),
 			"Confirmed recovery should clear the label without moving the ally");
 	}
 
-	private static void checkDefeat(final TestPlayer alice, final TestPlayer carol, final GeneralEncounter encounter,
+	private static void checkDefeat(final TestPlayer alice, final TestPlayer carol, final EncounterManager manager,
+										 final GeneralEncounter encounter,
 									 final EncounterParticipant opener, final EncounterParticipant guard)
 	{
 		final TacticalTextUpdates updates = new TacticalTextUpdates();
 		updates.poll(carol.getMob());
 		check(alice.command("STRIDE", "D2").contains("already on D2"), "The active enemy should occupy D2");
-		check(encounter.releaseDefeatedEnemy(guard) && !encounter.releaseDefeatedEnemy(guard),
-			"A confirmed defeat should release the enemy tile once");
+		guard.getMob().curState().setHitPoints(0);
+		manager.continueTurns(encounter);
+		manager.continueTurns(encounter);
+		check(EncounterHealth.isKnockedOut(guard.getMob()), "The manager should record the NPC's defeat");
 		check(encounter.getParticipants().contains(guard) && !encounter.positionOf(guard).isPresent(),
 			"The defeated enemy should retain roster identity without occupancy");
 		check(updates.poll(carol.getMob()).contains("Guard [#4] was defeated"), "A permitted defeat should reach scrolling text");
@@ -270,6 +280,30 @@ public class TacticalAcceptanceTest extends StdTest
 			"A defeated enemy should be unavailable as a tactical target");
 		check(alice.command("STRIDE", "D2").contains("Stride to D2 (5 ft)")
 			&& encounter.positionOf(opener).get().label().equals("D2"), "The former enemy tile should accept movement");
+	}
+
+	private static void checkRescuePlacementRollback(final MOB player, final MOB guard, final MOB first, final MOB second)
+		throws Exception
+	{
+		final TacticalRoomLayout layout = TacticalRoomLayout.parse("terrain=...\narrivals=B1\nnpcs=C1");
+		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(layout.layout());
+		final EncounterParticipant opener = new EncounterParticipant(player);
+		final EncounterParticipant enemy = new EncounterParticipant(guard);
+		place(occupancy, opener, "A1");
+		place(occupancy, enemy, "C1");
+
+		final GeneralEncounter paused = fixtureEncounter(Arrays.asList(opener, enemy), layout, occupancy);
+		check(paused.activate() && paused.awaitRescue(), "The fixture should pause on a board with one available tile");
+		final EncounterParticipant firstArrival = new EncounterParticipant(first);
+		final EncounterParticipant secondArrival = new EncounterParticipant(second);
+		check(!paused.resumeWithRescuers(Arrays.asList(firstArrival, secondArrival))
+			&& paused.getState() == GeneralEncounter.State.AWAITING_RESCUE && paused.getRound() == 1
+			&& paused.getParticipants().size() == 2 && !paused.positionOf(firstArrival).isPresent(),
+			"A batch that cannot fit should keep the old round, roster and board intact");
+
+		check(paused.resumeWithRescuers(Arrays.asList(secondArrival))
+			&& paused.positionOf(secondArrival).get().equals(GridCoordinate.parse("B1")),
+			"The next valid arrival should be able to use the rolled-back tile");
 	}
 
 	private static void join(final TestPlayer leader, final TestPlayer member)

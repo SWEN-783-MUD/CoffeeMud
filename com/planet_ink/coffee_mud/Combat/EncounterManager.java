@@ -7,13 +7,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.BiConsumer;
 import com.planet_ink.coffee_mud.core.Directions;
 
-import com.planet_ink.coffee_mud.Combat.GeneralEncounter.StrideResult;
 import com.planet_ink.coffee_mud.Common.interfaces.CMMsg;
 import com.planet_ink.coffee_mud.Libraries.interfaces.PartyLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
@@ -22,11 +20,9 @@ import com.planet_ink.coffee_mud.core.CMClass;
 import com.planet_ink.coffee_mud.core.CMLib;
 import com.planet_ink.coffee_mud.core.Log;
 import com.planet_ink.coffee_mud.core.party.ExplorationContext;
-import com.planet_ink.coffee_mud.core.party.PartyStore.PartySnapshot;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Arrival;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
 import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
-import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /**
@@ -41,9 +37,6 @@ import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
  */
 public class EncounterManager
 {
-	/** Preset Speed in feet for the tactical guardroom. */
-	static final int TACTICAL_SPEED_FEET = 25;
-
 	/** The room associated with this manager. */
 	private final Room room;
 
@@ -349,80 +342,10 @@ public class EncounterManager
 	{
 		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
 		for(final EncounterParticipant participant : participants)
-		{
-			final ExplorationContext approach = participant.getApproach();
-			final int entry = (approach != null) && (approach.room == room)
-				? approach.entrySide : ExplorationContext.UNKNOWN_ENTRY;
-
-			boolean placed = false;
-			for(final GridCoordinate tile : authored.startsFor(entry, participant.getMob().isMonster()))
-			{
-				if(occupancy.place(participant, tile) == EncounterOccupancy.Placement.PLACED)
-				{
-					placed = true;
-					break;
-				}
-			}
-
-			if(!placed)
+			if(!GeneralEncounter.placeAtStart(occupancy, authored, participant))
 				throw new IllegalStateException("No free tactical starting tile for " + participant.getMob().Name());
-		}
 
 		return occupancy;
-	}
-
-	/**
-	 * Resolves a Stride in this room using the current turn and live party roster.
-	 * @param actor the player requesting the move
-	 * @param destination the requested tile
-	 * @return the move outcome
-	 */
-	public synchronized StrideResult stride(final MOB actor, final GridCoordinate destination)
-	{
-		final PartyLibrary parties = CMLib.parties();
-		final AtomicReference<StrideResult> result = new AtomicReference<>();
-
-		parties.commitEncounterChange(() -> {
-			final StrideResult resolved = resolveStride(actor, destination, parties);
-			result.set(resolved);
-			return resolved.status() == StrideResult.Status.MOVED;
-		});
-		return result.get();
-	}
-
-	private StrideResult resolveStride(final MOB actor, final GridCoordinate destination, final PartyLibrary parties)
-	{
-		final Encounter current = encounter;
-		if(!(current instanceof GeneralEncounter) || (actor.location() != room) || !room.isInhabitant(actor))
-			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
-
-		final GeneralEncounter tactical = (GeneralEncounter)current;
-		if(!tactical.tacticalLayout().isPresent() || !restricts(actor))
-			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
-
-		final EncounterParticipant mover = tactical.getCurrentParticipant();
-		if((mover == null) || (mover.getMob() != actor))
-			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
-		if(!CMLib.flags().isAliveAwakeMobileUnbound(actor, true) || !CMLib.flags().isStanding(actor))
-			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
-
-		final PartySnapshot party = parties.findParty(actor);
-		final Set<EncounterParticipant> allies = new LinkedHashSet<>();
-		if(party != null)
-		{
-			for(final EncounterParticipant participant : tactical.getParticipants())
-			{
-				final MOB ally = participant.getMob();
-				if((participant == mover) || (ally.location() != room))
-					continue;
-
-				final PartySnapshot allyParty = parties.findParty(ally);
-				if((allyParty != null) && (allyParty.getId() == party.getId()))
-					allies.add(participant);
-			}
-		}
-
-		return tactical.stride(mover, destination, TACTICAL_SPEED_FEET, allies);
 	}
 
 	/**
@@ -784,23 +707,28 @@ public class EncounterManager
 		{
 			boolean hasHostiles=false;
 			boolean standingHostile=false;
-			for(final EncounterParticipant member : current.getParticipants())
-			{
-				EncounterHealth.recordKnockout(member.getMob());
-				if(member.getMob().isMonster())
-				{
-					hasHostiles=true;
-					standingHostile|=isStanding(member);
-				}
-			}
 			boolean hasPlayers=false;
 			boolean standingPlayer=false;
 			for(final EncounterParticipant member : current.getParticipants())
-				if(!member.getMob().isMonster())
+			{
+				final MOB mob=member.getMob();
+				EncounterHealth.recordKnockout(mob);
+				final boolean standing=isStanding(member);
+				if(mob.isMonster())
+				{
+					hasHostiles=true;
+					standingHostile|=standing;
+					if(!standing)
+						current.releaseDefeatedEnemy(member);
+				}
+				else
 				{
 					hasPlayers=true;
-					standingPlayer|=isStanding(member);
+					standingPlayer|=standing;
+					current.setUnconscious(member,!standing);
 				}
+			}
+
 			if(hasPlayers && hasHostiles && !standingHostile)
 			{
 				finishVictory(current);
@@ -965,8 +893,8 @@ public class EncounterManager
 	/**
 	 * Accepts conscious party arrivals strictly before the rescue deadline using
 	 * normal completed movement/session revision checks. Valid arrivals in one
-	 * batch join together. Placement/initiative remain the documented prototype
-	 * assumptions; existing KO states and initiative order are preserved.
+	 * batch join together if their authored arrival tiles fit. Existing positions,
+	 * knockout states and initiative order are preserved.
 	 * @param batch completed directional travel into this encounter room
 	 */
 	private void admitRescuers(final Completed batch)
@@ -1012,6 +940,10 @@ public class EncounterManager
 		else
 		if(rescueExpired(expected.encounter))
 			continueTurns(expected.encounter);
+		else
+			for(final EncounterParticipant rescuer : admitted)
+				rescuer.getMob().tell(CMLib.lang().L(
+					"There are not enough starting tiles at this entrance. Try another entrance before the rescue deadline."));
 	}
 
 	/**
