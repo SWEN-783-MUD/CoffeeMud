@@ -7,19 +7,27 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.BiConsumer;
 import com.planet_ink.coffee_mud.core.Directions;
 
+import com.planet_ink.coffee_mud.Combat.GeneralEncounter.StrideResult;
 import com.planet_ink.coffee_mud.Common.interfaces.CMMsg;
 import com.planet_ink.coffee_mud.Libraries.interfaces.PartyLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMClass;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.Log;
+import com.planet_ink.coffee_mud.core.party.ExplorationContext;
+import com.planet_ink.coffee_mud.core.party.PartyStore.PartySnapshot;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Arrival;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
+import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /**
  * Owns one room's encounter slot, admission window and setup coordination.
@@ -33,6 +41,9 @@ import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
  */
 public class EncounterManager
 {
+	/** Preset Speed in feet for the tactical guardroom. */
+	static final int TACTICAL_SPEED_FEET = 25;
+
 	/** The room associated with this manager. */
 	private final Room room;
 
@@ -56,8 +67,8 @@ public class EncounterManager
 	private final NpcCombatPolicy npcPolicy=new NpcCombatPolicy();
 	/** NPC and player actions use the same common prerequisite/effect pipeline. */
 	private final ActionResolver npcResolver=new ActionResolver();
-	/** Explicit stub until placement/initiative integration supplies a provider. */
-	private EncounterSetup.Finalizer setupFinalizer=new EncounterSetupStubs();
+	/** Validates setup before activation. The default provider installs the tactical board. */
+	private EncounterSetup.Finalizer setupFinalizer=this::finalizePlacement;
 
 	/** An optional encounter-owned rule that selects a hostile NPC after travel. */
 	private Function<Completed, MOB> entryTrigger;
@@ -179,10 +190,7 @@ public class EncounterManager
 			participants.add(new EncounterParticipant(player,parties.explorationContext(player)));
 			addPresentPartyMembers(participants,player,parties,Collections.<MOB>emptySet());
 			participants.add(new EncounterParticipant(target));
-			encounter = new GeneralEncounter(participants);
-			captureEnemyStarts(encounter);
-			stopNativeCombat(participants);
-			return true;
+			return registerPending(participants);
 		});
 		if(started)
 			beginSetup((GeneralEncounter)encounter);
@@ -300,14 +308,121 @@ public class EncounterManager
 				}
 				addPresentPartyMembers(participants,opener,parties,rejectedArrivals);
 				participants.add(new EncounterParticipant(target));
-				encounter = new GeneralEncounter(participants);
-				captureEnemyStarts(encounter);
-				stopNativeCombat(participants);
-				return true;
+				return registerPending(participants);
 			});
 			if(started)
 				beginSetup((GeneralEncounter)encounter);
 		}
+	}
+
+	// Both opening paths capture enemy recovery state before admitting outside teammates.
+	private boolean registerPending(final List<EncounterParticipant> participants)
+	{
+		encounter = new GeneralEncounter(participants);
+		captureEnemyStarts(encounter);
+		stopNativeCombat(participants);
+		return true;
+	}
+
+	private EncounterSetup.Result finalizePlacement(final GeneralEncounter current)
+	{
+		try
+		{
+			final TacticalRoomLayout authored = CMLib.tacticalRooms().layoutFor(room).orElse(null);
+			if(authored == null)
+				return new EncounterSetup.Result(EncounterSetup.Status.READY, "");
+
+			// Publish the board only once the entire admitted roster has legal tiles.
+			final EncounterOccupancy<EncounterParticipant> placement = placeParticipants(current.getParticipants(), authored);
+			current.installTacticalBoard(authored, placement);
+			return new EncounterSetup.Result(EncounterSetup.Status.READY, "");
+		}
+		catch(final IllegalStateException error)
+		{
+			Log.errOut("EncounterManager", room.roomID() + ": " + error.getMessage());
+			return new EncounterSetup.Result(EncounterSetup.Status.FAILED, error.getMessage());
+		}
+	}
+
+	private EncounterOccupancy<EncounterParticipant> placeParticipants(final List<EncounterParticipant> participants,
+																	   final TacticalRoomLayout authored)
+	{
+		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
+		for(final EncounterParticipant participant : participants)
+		{
+			final ExplorationContext approach = participant.getApproach();
+			final int entry = (approach != null) && (approach.room == room)
+				? approach.entrySide : ExplorationContext.UNKNOWN_ENTRY;
+
+			boolean placed = false;
+			for(final GridCoordinate tile : authored.startsFor(entry, participant.getMob().isMonster()))
+			{
+				if(occupancy.place(participant, tile) == EncounterOccupancy.Placement.PLACED)
+				{
+					placed = true;
+					break;
+				}
+			}
+
+			if(!placed)
+				throw new IllegalStateException("No free tactical starting tile for " + participant.getMob().Name());
+		}
+
+		return occupancy;
+	}
+
+	/**
+	 * Resolves a Stride in this room using the current turn and live party roster.
+	 * @param actor the player requesting the move
+	 * @param destination the requested tile
+	 * @return the move outcome
+	 */
+	public synchronized StrideResult stride(final MOB actor, final GridCoordinate destination)
+	{
+		final PartyLibrary parties = CMLib.parties();
+		final AtomicReference<StrideResult> result = new AtomicReference<>();
+
+		parties.commitEncounterChange(() -> {
+			final StrideResult resolved = resolveStride(actor, destination, parties);
+			result.set(resolved);
+			return resolved.status() == StrideResult.Status.MOVED;
+		});
+		return result.get();
+	}
+
+	private StrideResult resolveStride(final MOB actor, final GridCoordinate destination, final PartyLibrary parties)
+	{
+		final Encounter current = encounter;
+		if(!(current instanceof GeneralEncounter) || (actor.location() != room) || !room.isInhabitant(actor))
+			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
+
+		final GeneralEncounter tactical = (GeneralEncounter)current;
+		if(!tactical.tacticalLayout().isPresent() || !restricts(actor))
+			return new StrideResult(StrideResult.Status.NO_ENCOUNTER, 0);
+
+		final EncounterParticipant mover = tactical.getCurrentParticipant();
+		if((mover == null) || (mover.getMob() != actor))
+			return new StrideResult(StrideResult.Status.NOT_YOUR_TURN, 0);
+		if(!CMLib.flags().isAliveAwakeMobileUnbound(actor, true) || !CMLib.flags().isStanding(actor))
+			return new StrideResult(StrideResult.Status.CANNOT_MOVE, 0);
+
+		final PartySnapshot party = parties.findParty(actor);
+		final Set<EncounterParticipant> allies = new LinkedHashSet<>();
+		if(party != null)
+		{
+			for(final EncounterParticipant participant : tactical.getParticipants())
+			{
+				final MOB ally = participant.getMob();
+				if((participant == mover) || (ally.location() != room))
+					continue;
+
+				final PartySnapshot allyParty = parties.findParty(ally);
+				if((allyParty != null) && (allyParty.getId() == party.getId()))
+					allies.add(participant);
+			}
+		}
+
+		return tactical.stride(mover, destination, TACTICAL_SPEED_FEET, allies);
 	}
 
 	/**
@@ -320,7 +435,24 @@ public class EncounterManager
 	 */
 	public boolean restricts(final MOB player)
 	{
+		return restricts(encounter, player);
+	}
+
+	/**
+	 * Checks whether the active tactical encounter keeps the player in this room.
+	 * The tracker and party travel use this lock-free read before ordinary exit movement.
+	 * @param player the character trying to leave through an exit
+	 * @return whether the character still belongs to this room's tactical encounter
+	 */
+	public boolean restrictsTacticalTravel(final MOB player)
+	{
 		final Encounter current = encounter;
+		return (current instanceof GeneralEncounter) && ((GeneralEncounter)current).tacticalLayout().isPresent()
+			&& restricts(current, player);
+	}
+
+	private static boolean restricts(final Encounter current, final MOB player)
+	{
 		if(!(current instanceof GeneralEncounter) || (((GeneralEncounter)current).getState() == GeneralEncounter.State.COMPLETED))
 			return false;
 
@@ -489,7 +621,7 @@ public class EncounterManager
 	/**
 	 * Closes due admission, finalizes prerequisites, and activates only a READY result.
 	 * A BLOCKED setup may be explicitly retried, but admission remains closed.
-	 * FAILED setup requires cancellation rather than retry. Calling early, using a
+	 * FAILED setup reports its reason and releases the room. Calling early, using a
 	 * stale owner, or repeating after activation has no lifecycle effect. The provider
 	 * runs under the manager monitor and must not activate or alter membership.
 	 * @param current encounter whose managed setup should finish
@@ -518,9 +650,14 @@ public class EncounterManager
 			continueTurns(current);
 			return true;
 		}
+		final boolean failed = result.status == EncounterSetup.Status.FAILED;
+		final String message = failed ? CMLib.lang().L("Encounter setup failed: @x1", result.reason)
+			: CMLib.lang().L("Encounter setup blocked: @x1", result.reason);
 		for(final EncounterParticipant participant : current.getParticipants())
 			if(!participant.getMob().isMonster())
-				participant.getMob().tell("Encounter setup "+result.status.toString().toLowerCase()+": "+result.reason);
+				participant.getMob().tell(message);
+		if(failed)
+			cancelSetup(current);
 		return false;
 	}
 

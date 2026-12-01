@@ -38,6 +38,9 @@ jobs:
           - suite: encounter
             args: --group encounter --skip-standalone
             job_timeout: 12
+          - suite: tactical
+            args: --group tactical --skip-standalone
+            job_timeout: 12
           - suite: core
             args: --group exec_core --verify-harness
             job_timeout: 12

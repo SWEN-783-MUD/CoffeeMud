@@ -8,8 +8,8 @@ Production initiation now starts managed setup in `EncounterManager`. The openin
 - Late joining is deliberately unsupported in this implementation. Arrivals at or after the deadline never enroll, including when a scheduler callback is delayed. Entering the physical room does not grant participation. The separate paused rescue path described below is the only post-setup admission exception.
 - Pending participants cannot perform room-message actions involving hands, movement, magic or hostility. Information and chat remain available. This is a room-message guard, not a complete audit of commands which mutate state directly.
 - Admission closure and activation are separate. A setup finalizer supplies placement and initiative prerequisites and returns READY, BLOCKED with a reason, or FAILED with a reason. Only READY starts round one and grants the first participant actions.
-- The default temporary finalizer returns READY using placeholder setup: equal initiative retains enrollment order, and no tactical tile assignment occurs. Round one starts at the joining deadline, or immediately when no countdown is needed. Preset validation, equipment snapshots, real placement and rolled initiative remain future integration work. Complete tactical action, preset, initiative and placement rules are still required for the full milestone.
-- `setSetupFinalizer` installs a provider; `finishSetup` explicitly retries blocked setup after the deadline. FAILED setup cannot retry. `cancelSetup` resets exploration activities and frees a pending room slot. These are server APIs, not player commands.
+- The default finalizer places the complete roster if the room has a tactical layout. It publishes the board after every participant has a valid tile. An unconfigured room can still start a non-tactical encounter. Round one starts at the deadline, or immediately if no countdown is needed, in enrollment order. Preset validation, equipment snapshots, and rolled initiative remain future integration work.
+- `setSetupFinalizer` installs a provider; `finishSetup` explicitly retries blocked setup after the deadline. FAILED setup reports its reason and releases the room. `cancelSetup` resets exploration activities and frees a pending room slot. These are server APIs, not player commands.
 - CoffeeMUD's scheduler runs the deadline callback. Every callback checks original setup and encounter identity. Cancellation/replacement makes old callbacks harmless. Setup timing is separate from rescue timing and future turn timers.
 
 `trySetEncounter` remains a low-level registration API for fixtures/owners that manage their own setup. Production opening paths use managed setup. Resource/actions processing remains synchronous and separate from joining deadlines.
@@ -18,13 +18,13 @@ Validation: `python tests/run_tests.py --group encounter --skip-standalone` with
 
 ## Explicit numeric stubs
 
-`Combat/EncounterSetupStubs.java` is the default temporary finalizer and documents the future placement, initiative and late-admission integration:
+`Combat/EncounterSetupStubs.java` is a placeholder provider used by tests. It documents future initiative and late-admission integration:
 
 - `getStartingColumn(participant)` and `getStartingRow(participant)` each return `0` as test coordinates. They do not assign a tile or check occupancy.
 - `getInitiative(participant)` returns `10` as a test total. It does not roll dice or change turn order.
 - `getLateJoinRound(encounter)` returns `-1`, meaning unsupported. A future late-join policy would admit at a separate next-round boundary; it must never reopen initial admission.
 
-These numeric methods deliberately return constants without effects. The temporary `finish` returns READY to exercise the turn loop using enrollment order; the coordinates do not create a valid tactical grid. Replace this permissive provider with real prerequisite validation when placement and initiative become available. Explicit BLOCKED/FAILED providers remain supported.
+The placeholder `finish` returns READY so tests can exercise the turn loop using enrollment order. Production setup uses the authored starting areas for tactical placement. Initiative still uses enrollment order.
 
 ## Prototype Strike
 

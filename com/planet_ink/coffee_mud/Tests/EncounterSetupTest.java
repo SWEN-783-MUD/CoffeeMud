@@ -10,6 +10,7 @@ import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
 import com.planet_ink.coffee_mud.core.CMClass;
 import com.planet_ink.coffee_mud.core.Directions;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 
 /** Deterministic production-manager deadline, admission and setup-provider fixtures. */
 public class EncounterSetupTest extends StdTest
@@ -20,9 +21,11 @@ public class EncounterSetupTest extends StdTest
 	{
 		try
 		{
-			run(false,false);
-			run(true,false);
-			run(false,true);
+			run(false,false,false);
+			run(true,false,false);
+			run(false,true,false);
+			run(false,false,true);
+			run(true,false,true);
 			return null;
 		}
 		catch(final Exception | AssertionError error) { return error.toString(); }
@@ -41,7 +44,7 @@ public class EncounterSetupTest extends StdTest
 		};
 		@Override public EncounterManager getEncounterManager() { return manager; }
 	}
-	private static void run(final boolean late, final boolean blocked) throws Exception
+	private static void run(final boolean late, final boolean blocked, final boolean tactical) throws Exception
 	{
 		final Area area=CMClass.getAreaType("StdArea");
 		final SetupRoom room=new SetupRoom();
@@ -53,6 +56,9 @@ public class EncounterSetupTest extends StdTest
 		room.setRawExit(Directions.WEST,CMClass.getExit("Open"));
 		final MOB guard=CMClass.getMOB("StdMOB");
 		room.bringMobHere(guard,false);
+		room.setRoomID("EncounterSetupFixture#1");
+		final String property = "coffeemud.tacticalGuardroomId";
+		final String previousLayout = tactical ? System.setProperty(property, room.roomID()) : null;
 		try(TestPlayer alice=new TestPlayer("SetupAlice"+late,room);
 			TestPlayer bob=new TestPlayer("SetupBob"+late,hall))
 		{
@@ -75,6 +81,7 @@ public class EncounterSetupTest extends StdTest
 			check(encounter.getParticipants().size()==(late?2:3),"Admission must use strict deadline even before callback");
 			check(initialSnapshot.size()==2,"Published initial snapshot must remain immutable after enrollment");
 			final List<EncounterParticipant> snapshot=encounter.getParticipants();
+			check(!encounter.tacticalLayout().isPresent(), "Setup should leave placement uncommitted while admission is open");
 			room.now=15000L;
 			room.tasks.get(0).run();
 			if(blocked)
@@ -90,6 +97,17 @@ public class EncounterSetupTest extends StdTest
 			check(!room.manager.finishSetup(encounter),"Repeated finalization must not grant another turn");
 			check(snapshot.size()==encounter.getParticipants().size(),"Finalization must preserve enrollment");
 			check(!encounter.addPendingParticipant(new EncounterParticipant(bob.getMob())),"Active encounters reject late admission");
+			check(encounter.tacticalLayout().isPresent() == tactical, "The default finalizer should use a board only for configured rooms");
+			if(tactical)
+			{
+				check(encounter.positionOf(snapshot.get(0)).get().equals(GridCoordinate.parse("B2")),
+					"The opener with an unknown entrance should use the fallback tile");
+				check(encounter.positionOf(snapshot.get(1)).get().equals(GridCoordinate.parse("E2")),
+					"The guard should use the first NPC tile");
+				if(!late)
+					check(encounter.positionOf(snapshot.get(2)).get().equals(GridCoordinate.parse("A2")),
+						"The admitted teammate should get the first west entrance tile");
+			}
 			room.tasks.get(0).run();
 			check(encounter.spendActions(encounter.getCurrentParticipant(),1),"Active placeholder combat should accept resource usage");
 			room.tasks.get(0).run();
@@ -111,6 +129,19 @@ public class EncounterSetupTest extends StdTest
 				"All-present placeholder encounters should activate immediately");
 			check(room.manager.completeEncounter(immediate),"Immediate placeholder encounter should clean up normally");
 		}
-		finally { guard.destroy(); room.destroy(); hall.destroy(); area.destroy(); }
+		finally
+		{
+			if(tactical)
+			{
+				if(previousLayout == null)
+					System.clearProperty(property);
+				else
+					System.setProperty(property, previousLayout);
+			}
+			guard.destroy();
+			room.destroy();
+			hall.destroy();
+			area.destroy();
+		}
 	}
 }

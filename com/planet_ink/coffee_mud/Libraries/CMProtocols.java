@@ -1,4 +1,5 @@
 package com.planet_ink.coffee_mud.Libraries;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.core.exceptions.BadEmailAddressException;
 import com.planet_ink.coffee_mud.core.interfaces.*;
 import com.planet_ink.coffee_web.util.CWThread;
@@ -127,6 +128,7 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 		char_effects_get,
 		char_login_credentials,
 		group,
+		tactical_snapshot,
 		room_info, // means they want room.wrongdir and room.enter and room.leave
 		room_exits,
 		room_items_inv,
@@ -2080,6 +2082,34 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 		return str.toString();
 	}
 
+	private String tacticalSnapshot(final Session session, final Map<String,Double> supportables)
+	{
+		if(!session.getClientTelnetMode(Session.TELNET_GMCP)
+		|| (!supportables.containsKey("tactical") && !supportables.containsKey("tactical.snapshot")))
+			return null;
+
+		final MOB viewer = session.mob();
+		final String view = ((viewer != null) && (viewer.session() == session))
+			? TacticalEncounterText.textFor(viewer, null).orElse(null) : null;
+		if(view == null)
+			return "tactical.snapshot {\"active\":false}";
+
+		final String text = CMStrings.removeColors(view).replace("\n\r", "\n");
+		final StringBuilder packet = new StringBuilder("tactical.snapshot {\"active\":true,\"text\":\"");
+
+		// GMCP uses an ASCII wire format. Escape UTF-16 code units without losing player text.
+		for(int i = 0; i < text.length(); i++)
+		{
+			final char c = text.charAt(i);
+			if((c < ' ') || (c > '~') || (c == '"') || (c == '\\'))
+				packet.append("\\u").append(Integer.toHexString(c | 0x10000).substring(1));
+			else
+				packet.append(c);
+		}
+
+		return packet.append("\"}").toString();
+	}
+
 	protected String processGmcpStr(final Session session, final String jsonData,
 									final Map<String,Double> supportables,
 									final Map<Object,Object> reportables)
@@ -2124,6 +2154,8 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 				}
 				switch(cmd)
 				{
+				case tactical_snapshot:
+					return tacticalSnapshot(session, supportables);
 				case client:
 				case client_version:
 				case maplevel:

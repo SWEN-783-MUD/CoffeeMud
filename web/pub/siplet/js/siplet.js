@@ -198,16 +198,26 @@ function SipletWindow(windowName)
 	this.connect = function(url)
 	{
 		this.closeSocket();
-		this.wsocket = new WebSocket(url);
-		this.wsocket.binaryType = "arraybuffer";
-		this.wsocket.onmessage = this.onReceive;
+		this.wsopened = false;
+		if(window.TacticalPanel)
+			window.TacticalPanel.clear(this);
+		const socket = new WebSocket(url);
+		this.wsocket = socket;
+		socket.binaryType = "arraybuffer";
+		socket.onmessage = function(event)
+		{
+			if(me.wsocket === socket)
+				me.onReceive(event);
+		};
 		if(this.tab)
 		{
 			this.tab.style.backgroundColor="yellow";
 			this.tab.style.color="black";
 		}
-		this.wsocket.onopen = function(event)
+		socket.onopen = function(event)
 		{
+			if(me.wsocket !== socket)
+				return;
 			me.dispatchEvent({type: 'connect', data:url});
 			me.wsopened=true; 
 			me.tab.style.backgroundColor="green";
@@ -217,8 +227,12 @@ function SipletWindow(windowName)
 			me.window.style.color="white";
 			me.startTimers();
 		};
-		this.wsocket.onclose = function(event)
+		socket.onclose = function(event)
 		{ 
+			if(me.wsocket !== socket)
+				return;
+			if(window.TacticalPanel)
+				window.TacticalPanel.clear(me);
 			me.closeLog();
 			me.flushWindow();
 			if(me.tab && me.tab.innerHTML.startsWith("Connecting"))
@@ -233,7 +247,7 @@ function SipletWindow(windowName)
 
 	this.closeSocket = function()
 	{
-		if(this.wsocket && (this.wsocket.readyState === WebSocket.OPEN))
+		if(this.wsocket && ((this.wsocket.readyState === WebSocket.OPEN) || (this.wsocket.readyState === WebSocket.CONNECTING)))
 			this.wsocket.close();
 	};
 	
@@ -338,6 +352,8 @@ function SipletWindow(windowName)
 	
 	this.reset = function()
 	{
+		if(window.TacticalPanel)
+			window.TacticalPanel.clear(this);
 		if(this.msp)
 			this.msp.StopAllSounds();
 		this.closeLog();
@@ -1983,7 +1999,11 @@ function ResizeAllSiplets()
 	{
 		var siplet = window.siplets[i];
 		if(siplet.window && siplet.topWindow)
+		{
 			siplet.resizeTermWindow();
+			if(window.TacticalPanel)
+				window.TacticalPanel.resize(siplet);
+		}
 	}
 }
 
