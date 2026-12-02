@@ -1116,7 +1116,7 @@ public class MUDFight extends StdLibrary implements CombatLibrary
 				// regenerate their HP as if resting. Defeated NPCs retain the KO effect
 				// after victory and must not silently recover when the room slot clears.
 				final boolean encounterOwnsHP=com.planet_ink.coffee_mud.Combat.EncounterHealth.isKnockedOut(mob)
-					|| (R!=null && R.getEncounterManager()!=null && R.getEncounterManager().restricts(mob));
+					|| (R!=null && R.getEncounterManager()!=null && R.getEncounterManager().controlsHealthRecovery(mob));
 				if((hpGain>0)&&(!CMLib.flags().isGolem(mob))&&(!encounterOwnsHP))
 					changed = !chgState.adjHitPoints((int)Math.round(hpGain),maxState) || changed;
 

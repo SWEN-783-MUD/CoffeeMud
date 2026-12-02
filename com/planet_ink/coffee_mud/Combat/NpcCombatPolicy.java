@@ -22,18 +22,48 @@ public final class NpcCombatPolicy
 	 */
 	public EncounterAction chooseAction(final GeneralEncounter encounter, final EncounterParticipant actor)
 	{
+		return chooseAction(encounter, actor, encounter.getParticipants());
+	}
+
+	/**
+	 * Applies ordinary Strike and Stride decisions to a room policy's eligible targets.
+	 * @param encounter active encounter supplying the board
+	 * @param actor NPC whose current turn is being evaluated
+	 * @param candidates permitted target wrappers, in priority order for ties
+	 * @return a shared encounter action
+	 */
+	public EncounterAction chooseAction(final GeneralEncounter encounter, final EncounterParticipant actor,
+										final List<EncounterParticipant> candidates)
+	{
+		final GridCoordinate origin = encounter.positionOf(actor).orElse(null);
 		final List<GridCoordinate> targets = new ArrayList<>();
-		for(final EncounterParticipant candidate : encounter.getParticipants())
+		StrikeAction attack = null;
+		int nearest = Integer.MAX_VALUE;
+		for(final EncounterParticipant candidate : candidates)
 		{
 			if(candidate.getMob().isMonster() || CMLib.flags().isSleeping(candidate.getMob()))
 				continue;
 
 			final StrikeAction strike = new StrikeAction(candidate.getMob());
-			if(strike.validate(encounter, actor).isValid())
+			if(!strike.validateTarget(encounter, actor).isValid())
+				continue;
+			if(origin == null && strike.validate(encounter, actor).isValid())
 				return strike;
-			if(strike.validateTarget(encounter, actor).isValid())
-				encounter.positionOf(candidate).ifPresent(targets::add);
+
+			final GridCoordinate tile = encounter.positionOf(candidate).orElse(null);
+			if(tile == null || origin == null)
+				continue;
+			targets.add(tile);
+
+			final int distance = MeleeStrikeRules.distanceFeet(origin, tile);
+			if(distance < nearest && strike.validate(encounter, actor).isValid())
+			{
+				nearest = distance;
+				attack = strike;
+			}
 		}
+		if(attack != null)
+			return attack;
 
 		if(!targets.isEmpty())
 		{

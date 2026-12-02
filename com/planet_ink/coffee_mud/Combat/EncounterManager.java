@@ -147,6 +147,16 @@ public class EncounterManager
 	}
 
 	/**
+	 * Indicates whether the room controls a character's hit-point recovery.
+	 * @param mob character in this room
+	 * @return whether native resting recovery should defer to this room
+	 */
+	public boolean controlsHealthRecovery(final MOB mob)
+	{
+		return restricts(mob);
+	}
+
+	/**
 	 * Checks the opt-in area-name system property for this room.
 	 * An unset property leaves legacy combat in place. Area-name matching is a
 	 * bootstrap configuration mechanism, not a dungeon instance identifier.
@@ -199,7 +209,19 @@ public class EncounterManager
 			&&(target.curState().getHitPoints()>0)
 			&&(!EncounterHealth.isKnockedOut(target))
 			&&CMLib.flags().isAliveAwakeMobileUnbound(player,true)
-			&&player.mayPhysicallyAttack(target);
+			&&player.mayPhysicallyAttack(target)
+			&&permitsOpening(player, target);
+	}
+
+	/**
+	 * Applies room-specific opening eligibility after shared encounter checks.
+	 * @param player eligible opener
+	 * @param target eligible hostile
+	 * @return whether this pair can start the room's encounter
+	 */
+	protected boolean permitsOpening(final MOB player, final MOB target)
+	{
+		return true;
 	}
 
 	/**
@@ -1185,9 +1207,7 @@ public class EncounterManager
 				return completeEncounter(current);
 			});
 			if(completed)
-				for(final EncounterParticipant member : current.getParticipants())
-					if(!member.getMob().isMonster())
-						member.getMob().tell("Defeat. You return to the entrance with 1 HP; this encounter's enemies have reset.");
+				onDefeat(current);
 			return completed;
 		}
 	}
@@ -1206,9 +1226,40 @@ public class EncounterManager
 			if(EncounterHealth.recoverPlayer(member.getMob()))
 				member.getMob().tell("You regain consciousness with 1 HP.");
 		if(completeEncounter(current))
-			for(final EncounterParticipant member : current.getParticipants())
-				if(!member.getMob().isMonster())
-					member.getMob().tell("Victory! All enemies are defeated. You can resume exploration.");
+			onVictory(current);
+	}
+
+	/**
+	 * Receives one committed victory after the encounter slot has cleared.
+	 * @param completed former encounter, including its final roster
+	 */
+	protected void onVictory(final GeneralEncounter completed)
+	{
+		for(final EncounterParticipant member : completed.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().tell("Victory! All enemies are defeated. You can resume exploration.");
+	}
+
+	/**
+	 * Receives one committed defeat after local recovery and slot cleanup.
+	 * @param completed former encounter, including its final roster
+	 */
+	protected void onDefeat(final GeneralEncounter completed)
+	{
+		for(final EncounterParticipant member : completed.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().tell("Defeat. You return to the entrance with 1 HP; this encounter's enemies have reset.");
+	}
+
+	/**
+	 * Selects one action for the scheduled NPC through the default or room-specific policy.
+	 * @param current active encounter
+	 * @param actor NPC whose turn is active
+	 * @return one action to submit to the shared resolver
+	 */
+	protected EncounterAction chooseNpcAction(final GeneralEncounter current, final EncounterParticipant actor)
+	{
+		return npcPolicy.chooseAction(current, actor);
 	}
 
 	/**
@@ -1239,7 +1290,7 @@ public class EncounterManager
 					if(!EncounterHealth.isStanding(task.actor) || task.actor.getMob().location()!=room || !room.isInhabitant(task.actor.getMob()))
 						break;
 					final int before=task.actor.getActionsRemaining();
-					final ActionOutcome outcome=npcResolver.resolve(new ActionRequest(current,task.actor,npcPolicy.chooseAction(current,task.actor)));
+					final ActionOutcome outcome=npcResolver.resolve(new ActionRequest(current,task.actor,chooseNpcAction(current,task.actor)));
 					if(!outcome.isSuccessful() || task.actor.getActionsRemaining()>=before)
 						break;
 					boolean targetRemains=false;
