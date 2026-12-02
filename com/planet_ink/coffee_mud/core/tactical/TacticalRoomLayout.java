@@ -216,8 +216,8 @@ public final class TacticalRoomLayout
 				throw new IllegalArgumentException("Reserved tile symbol " + symbol);
 
 			final String[] fields = properties.getProperty(key).split("\\|", -1);
-			if(fields.length != 3)
-				throw new IllegalArgumentException(key + " requires an identifier, name, and terrain profile");
+			if(fields.length < 3 || fields.length > 4)
+				throw new IllegalArgumentException(key + " requires an identifier, name, terrain profile, and optional color");
 			final String id = fields[0].trim();
 			final String name = fields[1].trim();
 			if(!id.matches("[a-z][a-z0-9-]*") || name.isEmpty() || name.chars().anyMatch(Character::isISOControl)
@@ -227,8 +227,12 @@ public final class TacticalRoomLayout
 			if(profile == null)
 				throw new IllegalArgumentException("Unknown terrain profile for " + key + ": " + fields[2].trim());
 
+			final String color = fields.length == 4 ? fields[3].trim() : "";
+			if(!color.isEmpty() && !color.equals("blue") && !color.equals("orange"))
+				throw new IllegalArgumentException("Unknown terrain color for " + key + ": " + color);
+
 			palette.put(Character.valueOf(symbol), new GridTerrain(id, name, symbol,
-				profile.blocksMovement(), profile.blocksSight(), profile.blocksMelee(), profile.grantsLowCover()));
+				profile.blocksMovement(), profile.blocksSight(), profile.blocksMelee(), profile.grantsLowCover(), color));
 		}
 
 		final Set<String> ids = new HashSet<>();

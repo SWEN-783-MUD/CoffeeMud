@@ -17,6 +17,7 @@ public final class GridTerrain
 	private final boolean blocksSight;
 	private final boolean blocksMelee;
 	private final boolean lowCover;
+	private final String glyphColor;
 
 	/**
 	 * Defines terrain with explicit behavior for each type of spatial query.
@@ -60,6 +61,13 @@ public final class GridTerrain
 	public GridTerrain(final String id, final String displayName, final char symbol, final boolean blocksMovement,
 					   final boolean blocksSight, final boolean blocksMelee, final boolean lowCover)
 	{
+		this(id, displayName, symbol, blocksMovement, blocksSight, blocksMelee, lowCover, "");
+	}
+
+	// Authored glyph colors come from the tactical palette and only affect presentation.
+	GridTerrain(final String id, final String displayName, final char symbol, final boolean blocksMovement,
+				final boolean blocksSight, final boolean blocksMelee, final boolean lowCover, final String glyphColor)
+	{
 		if((id == null) || id.trim().isEmpty())
 			throw new IllegalArgumentException("Terrain requires an identifier");
 		if((displayName == null) || displayName.trim().isEmpty())
@@ -71,6 +79,7 @@ public final class GridTerrain
 		this.blocksSight = blocksSight;
 		this.blocksMelee = blocksMelee;
 		this.lowCover = lowCover;
+		this.glyphColor = glyphColor;
 	}
 
 	/** @return the stable terrain identifier */
@@ -89,6 +98,12 @@ public final class GridTerrain
 	public char symbol()
 	{
 		return symbol;
+	}
+
+	/** @return the optional client palette color, or an empty string */
+	public String glyphColor()
+	{
+		return glyphColor;
 	}
 
 	/** @return whether ordinary movement is blocked */

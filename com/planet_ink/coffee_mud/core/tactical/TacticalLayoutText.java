@@ -99,6 +99,13 @@ public final class TacticalLayoutText
 		board.put("rows", rows);
 		board.put("walls", edgeVertices(layout.walls()));
 		board.put("doors", edgeVertices(doorways));
+
+		final JSONObject colors = new JSONObject();
+		for(final GridTerrain terrain : legendTerrain(layout))
+			if(!terrain.glyphColor().isEmpty())
+				colors.put(String.valueOf(terrain.symbol()), terrain.glyphColor());
+		if(!colors.isEmpty())
+			board.put("colors", colors);
 		return board;
 	}
 

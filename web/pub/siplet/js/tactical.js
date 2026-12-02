@@ -53,6 +53,13 @@ window.TacticalPanel = (() => {
 			cell(row + 1, "tactical-coordinate");
 			for (const [column, marker] of Array.from(tiles).entries()) {
 				const tile = cell(marker, marker === " " ? "" : "tactical-tile");
+				const color = board.colors && board.colors[marker];
+				if (color === "blue" || color === "orange") {
+					const glyph = document.createElement("span");
+					glyph.textContent = marker;
+					glyph.className = "tactical-glyph-" + color;
+					tile.replaceChildren(glyph);
+				}
 				if (marker !== " ")
 					tile.title = board.columns[column] + (row + 1);
 			}
