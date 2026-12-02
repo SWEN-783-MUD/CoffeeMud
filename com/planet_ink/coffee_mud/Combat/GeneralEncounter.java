@@ -244,18 +244,38 @@ public class GeneralEncounter implements Encounter
 		final List<Combatant> lastSeen = unconscious.get(observer);
 		if(lastSeen != null)
 			return Optional.of(new TacticalEncounterView(occupancy.layout(), sightModes.getOrDefault(observer, initialSightMode),
-				lastSeen, round, false, null, -1, observer.getProfile().speedFeet, true, state == State.AWAITING_RESCUE));
+				lastSeen, round, false, null, null, -1, observer.getProfile().speedFeet, true, state == State.AWAITING_RESCUE));
 
 		if(selectedMode != null)
 			sightModes.put(observer, selectedMode);
 		final SightMode mode = sightModes.getOrDefault(observer, initialSightMode);
 		final List<Combatant> visible = visibleCombatants(observer, mode, origin);
 		final EncounterParticipant turn = getCurrentParticipant();
-		final Combatant visibleTurn = visible.stream()
-			.filter(entry -> entry.occupiesTile() && participants.get(entry.rosterIndex()) == turn)
-			.findFirst().orElse(null);
-		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
+		final Combatant visibleTurn = visibleParticipant(visible, turn);
+		final Combatant next = turn == null ? null : visibleParticipant(visible, nextStandingParticipant());
+		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn, next,
 			turn == observer ? observer.getActionsRemaining() : -1, observer.getProfile().speedFeet, false, state == State.AWAITING_RESCUE));
+	}
+
+	private Combatant visibleParticipant(final List<Combatant> visible, final EncounterParticipant member)
+	{
+		if(member == null)
+			return null;
+		for(final Combatant entry : visible)
+			if(entry.occupiesTile() && participants.get(entry.rosterIndex()) == member)
+				return entry;
+		return null;
+	}
+
+	private EncounterParticipant nextStandingParticipant()
+	{
+		for(int offset = 1; offset < turnOrder.size(); offset++)
+		{
+			final EncounterParticipant candidate = turnOrder.get((currentParticipantIndex + offset) % turnOrder.size());
+			if(EncounterHealth.isStanding(candidate))
+				return candidate;
+		}
+		return null;
 	}
 
 	private List<Combatant> visibleCombatants(final EncounterParticipant observer, final SightMode mode,

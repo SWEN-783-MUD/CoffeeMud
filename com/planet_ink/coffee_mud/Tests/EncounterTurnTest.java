@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import com.planet_ink.coffee_mud.Combat.CombatProfile;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
@@ -191,7 +192,8 @@ public class EncounterTurnTest extends StdTest
 	{
 		final MOB mob=(MOB)Proxy.newProxyInstance(MOB.class.getClassLoader(),new Class<?>[] {MOB.class},
 				(proxy,method,args) -> { throw new UnsupportedOperationException(method.getName()); });
-		return new EncounterParticipant(mob);
+		return new EncounterParticipant(mob, null,
+			new CombatProfile(10, 14, 25, 0, 0, 10, new CombatProfile.WeaponProfile(5, 3, 1, 4, 0), false));
 	}
 
 	private static void checkNoTurn(final GeneralEncounter encounter)

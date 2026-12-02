@@ -2,6 +2,7 @@ package com.planet_ink.coffee_mud.core.tactical;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -78,6 +79,25 @@ final class TerrainLineGeometry
 	private void addWall(final boolean horizontal, final int line, final int start, final int end)
 	{
 		blockers.add(horizontal ? new Box(start, line, end, line) : new Box(line, start, line, end));
+	}
+
+	// Uses the same center segment as the solid terrain check, limited to tiles beside the defender.
+	boolean crossesLowCover(final GridCoordinate from, final GridCoordinate to)
+	{
+		final Box source = Box.tile(from);
+		final Box destination = Box.tile(to);
+		for(int row = Math.max(0, to.row() - 1); row <= Math.min(layout.height() - 1, to.row() + 1); row++)
+		{
+			for(int column = Math.max(0, to.column() - 1); column <= Math.min(layout.width() - 1, to.column() + 1); column++)
+			{
+				final GridCoordinate tile = GridCoordinate.at(column, row);
+				if(!tile.equals(to) && !tile.equals(from)
+				&& layout.terrainAt(tile).map(GridTerrain::grantsLowCover).orElse(false).booleanValue()
+				&& !centerLineClears(source, destination, Collections.singletonList(Box.tile(tile))))
+					return true;
+			}
+		}
+		return false;
 	}
 
 	Path classify(final GridCoordinate from, final GridCoordinate to)

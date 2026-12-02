@@ -358,6 +358,8 @@ public final class TacticalEncounterText
 			else
 				out.append(CMLib.lang().L("\n\rRound @x1 | Turn: @x2", round,
 					view.visibleTurn().map(Combatant::name).orElseGet(() -> CMLib.lang().L("Unseen participant"))));
+			view.visibleNext().ifPresent(next -> out.append(CMLib.lang().L(" | Next: @x1",
+				next.isViewer() ? CMLib.lang().L("You") : next.name())));
 		}
 		return new Display(view.layout(), markers, doorways.edges, heading.toString(), out.toString());
 	}

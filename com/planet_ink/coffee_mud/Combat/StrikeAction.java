@@ -212,7 +212,8 @@ public final class StrikeAction implements EncounterAction
 	@Override public ActionOutcome execute(final GeneralEncounter encounter, final EncounterParticipant participant)
 	{
 		final EncounterParticipant defender = targetParticipant(encounter);
-		final int armor = defender.getProfile().armorClass;
+		final int cover = encounter.meleeTerrain(participant, defender).map(TacticalMelee.Result::armorClassBonus).orElse(0);
+		final int armor = defender.getProfile().armorClass + Math.max(cover, defender.shieldArmorBonus());
 		result = MeleeStrikeRules.roll(participant.getProfile().weapon, participant.getAttackCount(), armor, encounter::rollDie);
 		if(result.hit())
 			target.curState().setHitPoints(Math.max(0, target.curState().getHitPoints() - result.damage));

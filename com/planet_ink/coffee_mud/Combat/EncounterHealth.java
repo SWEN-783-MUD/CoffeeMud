@@ -12,6 +12,13 @@ import com.planet_ink.coffee_mud.core.CMClass;
  */
 public final class EncounterHealth
 {
+	// Eligibility here means a participant is alive and above zero HP, independent of native restraints.
+	static boolean isStanding(final EncounterParticipant participant)
+	{
+		final MOB mob = participant.getMob();
+		return !mob.amDestroyed() && !mob.amDead() && !isKnockedOut(mob) && mob.curState().getHitPoints() > 0;
+	}
+
 	/** Registry identifier shared with the native HP-regeneration bridge. */
 	public static final String KNOCKOUT_EFFECT="Prop_EncounterKnockout";
 

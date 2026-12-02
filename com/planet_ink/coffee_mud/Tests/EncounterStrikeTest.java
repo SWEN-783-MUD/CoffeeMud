@@ -50,7 +50,10 @@ public class EncounterStrikeTest extends StdTest
 			check(alice.command("STRIKE").contains("Usage: STRIKE"),"Missing target should explain syntax");
 			check(alice.command("STRIKE","test rat").contains("not in an encounter"),"Strike must not start native or encounter combat");
 			final EncounterParticipant first=new EncounterParticipant(alice.getMob());
-			final EncounterParticipant second=new EncounterParticipant(bob.getMob());
+			final CombatProfile defaults = CombatProfile.capture(bob.getMob());
+			final EncounterParticipant second=new EncounterParticipant(bob.getMob(), null, new CombatProfile(
+				defaults.maxHitPoints, 17, defaults.speedFeet, defaults.perception, defaults.stealth,
+				defaults.dexterity, defaults.weapon, true));
 			final EncounterParticipant defender=new EncounterParticipant(rat);
 			final GeneralEncounter encounter=new GeneralEncounter(Arrays.asList(first,second,defender));
 			final EncounterManager manager=room.getEncounterManager();
@@ -69,6 +72,8 @@ public class EncounterStrikeTest extends StdTest
 			check(manager.awaitRescue(encounter),"Fixture should pause");
 			check(alice.command("STRIKE","test rat").contains("paused") && rat.curState().getHitPoints()==4,"Pause must reject strikes");
 			check(manager.resumeEncounter(encounter),"Fixture should resume");
+			check(alice.command("RAISESHIELD").contains("need an equipped shield") && first.getActionsRemaining() == 3,
+				"Raising a shield requires equipped gear and rejection should preserve the budget");
 			final double nativeCredits=alice.getMob().actions();
 			final ActionRequest request=new ActionRequest(encounter,first,new StrikeAction(rat));
 			// Hold the same manager lock used by the production library for direct replay coverage.
@@ -84,9 +89,19 @@ public class EncounterStrikeTest extends StdTest
 			check(rat.curState().getHitPoints()==2 && first.getAttackCount()==3 && first.getActionsRemaining()==0
 				&& encounter.getCurrentParticipant()==second,"Third strike should exhaust the turn and advance once");
 			check(alice.getMob().actions()==nativeCredits && !rat.isInCombat() && !alice.getMob().isInCombat(),"Strike must not debit native credits or start native combat");
+			check(bob.command("RAISESHIELD").contains("You raise your shield") && second.getActionsRemaining() == 2,
+				"Raising an equipped shield should spend one action");
+			check(bob.command("RAISESHIELD").contains("already raised") && second.getActionsRemaining() == 2,
+				"Trying to raise an active shield must preserve the budget");
 			bob.command("ENDTURN");
+			check(second.shieldArmorBonus() == 2, "Shield defense should last after voluntarily ending the turn");
 			// Scheduling is captured by this fixture; advance the NPC turn explicitly.
 			check(encounter.endTurn(defender) && encounter.getRound()==2,"Fixture should return to Alice next round");
+			alice.command("ENDTURN");
+			check(encounter.getCurrentParticipant() == second && second.shieldArmorBonus() == 0,
+				"The raised shield should expire when its owner's next turn begins");
+			bob.command("ENDTURN");
+			check(encounter.endTurn(defender), "The next NPC turn should advance to the player");
 			rat.curState().setHitPoints(1);
 			alice.command("STRIKE","test rat");
 			check(rat.curState().getHitPoints()==0 && first.getAttackCount()==1,"Damage should clamp at zero HP");

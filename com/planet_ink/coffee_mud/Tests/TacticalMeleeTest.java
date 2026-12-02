@@ -75,7 +75,12 @@ public class TacticalMeleeTest extends StdTest
 	private static void checkIndependentTerrainProperties()
 	{
 		final TacticalLayout table = floor(3, 1).tile(tile("B1"), GridTerrain.LOW_OBSTACLE).build();
-		checkPath(new TacticalMelee(table), "A1", "C1", Result.CLEAR, true, 0);
+		checkPath(new TacticalMelee(table), "A1", "C1", Result.PARTIAL_COVER, true, 2);
+
+		final TacticalMelee distantTable = new TacticalMelee(floor(4, 1).tile(tile("B1"), GridTerrain.LOW_OBSTACLE).build());
+		if(distantTable.evaluate(tile("A1"), tile("D1")) != Result.CLEAR
+		|| distantTable.evaluate(tile("D1"), tile("A1")) != Result.PARTIAL_COVER)
+			throw new AssertionError("The low obstacle should protect only the defender adjacent to it");
 		checkPath(new TacticalMelee(table), "A1", "D1", Result.BLOCKED, false, 0);
 
 		final GridTerrain fog = new GridTerrain("melee-test-fog", false, true, false);

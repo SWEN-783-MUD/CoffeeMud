@@ -49,7 +49,10 @@ public final class TacticalTextUpdates
 		{
 			final String name = view.visibleTurn().map(Combatant::name)
 				.orElseGet(() -> CMLib.lang().L("Unseen participant"));
-			messages.append(CMLib.lang().L("Round @x1 | Turn: @x2\n\r", Integer.toString(view.round()), name));
+			messages.append(CMLib.lang().L("Round @x1 | Turn: @x2", Integer.toString(view.round()), name));
+			view.visibleNext().ifPresent(next -> messages.append(CMLib.lang().L(" | Next: @x1",
+				next.isViewer() ? CMLib.lang().L("You") : next.name())));
+			messages.append("\n\r");
 		}
 		return current.isCurrent() ? messages.toString() : "";
 	}

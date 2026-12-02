@@ -6,7 +6,7 @@ public final class GridTerrain
 	/** Open floor. */
 	public static final GridTerrain FLOOR = new GridTerrain("floor", "Floor", '.', false, false, false);
 	/** Furniture such as a low table. */
-	public static final GridTerrain LOW_OBSTACLE = new GridTerrain("low-obstacle", "Low obstacle", 'T', true, false, false);
+	public static final GridTerrain LOW_OBSTACLE = new GridTerrain("low-obstacle", "Low obstacle", 'T', true, false, false, true);
 	/** Solid structures such as a pillar. */
 	public static final GridTerrain SOLID_OBSTACLE = new GridTerrain("solid-obstacle", "Solid obstacle", '#', true, true, true);
 
@@ -16,6 +16,7 @@ public final class GridTerrain
 	private final boolean blocksMovement;
 	private final boolean blocksSight;
 	private final boolean blocksMelee;
+	private final boolean lowCover;
 
 	/**
 	 * Defines terrain with explicit behavior for each type of spatial query.
@@ -43,6 +44,22 @@ public final class GridTerrain
 	public GridTerrain(final String id, final String displayName, final char symbol,
 					   final boolean blocksMovement, final boolean blocksSight, final boolean blocksMelee)
 	{
+		this(id, displayName, symbol, blocksMovement, blocksSight, blocksMelee, false);
+	}
+
+	/**
+	 * Defines a terrain type with independent obstruction and low-cover properties.
+	 * @param id stable terrain identifier
+	 * @param displayName name shown in the terrain legend
+	 * @param symbol fixed-width map character
+	 * @param blocksMovement whether movement is blocked
+	 * @param blocksSight whether sight is blocked
+	 * @param blocksMelee whether a melee path is blocked
+	 * @param lowCover whether it grants adjacent cover on a crossed melee line
+	 */
+	public GridTerrain(final String id, final String displayName, final char symbol, final boolean blocksMovement,
+					   final boolean blocksSight, final boolean blocksMelee, final boolean lowCover)
+	{
 		if((id == null) || id.trim().isEmpty())
 			throw new IllegalArgumentException("Terrain requires an identifier");
 		if((displayName == null) || displayName.trim().isEmpty())
@@ -53,6 +70,7 @@ public final class GridTerrain
 		this.blocksMovement = blocksMovement;
 		this.blocksSight = blocksSight;
 		this.blocksMelee = blocksMelee;
+		this.lowCover = lowCover;
 	}
 
 	/** @return the stable terrain identifier */
@@ -83,6 +101,12 @@ public final class GridTerrain
 	public boolean blocksSight()
 	{
 		return blocksSight;
+	}
+
+	/** @return whether this tile grants cover when it lies in front of an adjacent defender */
+	public boolean grantsLowCover()
+	{
+		return lowCover;
 	}
 
 	/** @return whether a melee path through this terrain is obstructed */

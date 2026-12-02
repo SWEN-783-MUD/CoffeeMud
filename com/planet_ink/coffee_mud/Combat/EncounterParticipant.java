@@ -23,6 +23,8 @@ public class EncounterParticipant
 	private int attackCount;
 	/** Actual diagonal steps across all movement activities in the current turn. */
 	private int diagonalCount;
+	/** Shield defense lasts until this participant starts another turn. */
+	private boolean shieldRaised;
 
 	/** Immutable arrival/activity snapshot; subsequent exploration changes cannot reroll it. */
 	private final ExplorationContext approach;
@@ -119,6 +121,17 @@ public class EncounterParticipant
 		return diagonalCount;
 	}
 
+	/** @return the current shield bonus to AC, or zero with the shield down */
+	public synchronized int shieldArmorBonus()
+	{
+		return shieldRaised ? 2 : 0;
+	}
+
+	synchronized void raiseShield()
+	{
+		shieldRaised = true;
+	}
+
 	/**
 	 * Grants three encounter actions and resets attack and diagonal usage.
 	 * Called by the encounter when assigning turn ownership, not by an action.
@@ -129,6 +142,7 @@ public class EncounterParticipant
 		actionsRemaining=3;
 		attackCount=0;
 		diagonalCount=0;
+		shieldRaised=false;
 	}
 
 	/**

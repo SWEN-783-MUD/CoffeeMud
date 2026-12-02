@@ -10,7 +10,7 @@ public final class TacticalMelee
 		BLOCKED(false, 0),
 		/** The path between tile centers is clear. */
 		CLEAR(true, 0),
-		/** An off-center path is clear and the center path touches or crosses a blocker. */
+		/** A path is open and terrain between the participants gives the defender cover. */
 		PARTIAL_COVER(true, 2);
 
 		private final boolean openPath;
@@ -49,7 +49,8 @@ public final class TacticalMelee
 	/**
 	 * Checks terrain between the attacker's and defender's tiles. Partial
 	 * cover applies when an open attack path exists and a wall or
-	 * melee-blocking tile touches or crosses the center-to-center segment.
+	 * melee-blocking tile touches or crosses the center-to-center segment, or
+	 * that segment crosses low cover beside the defender.
 	 * The caller supplies target eligibility and weapon reach.
 	 * @param attacker the attacker's tile
 	 * @param defender the defender's tile
@@ -60,7 +61,7 @@ public final class TacticalMelee
 		switch(geometry.classify(attacker, defender))
 		{
 		case CLEAR_CENTER:
-			return Result.CLEAR;
+			return geometry.crossesLowCover(attacker, defender) ? Result.PARTIAL_COVER : Result.CLEAR;
 		case PARTIAL:
 			return Result.PARTIAL_COVER;
 		case BLOCKED:

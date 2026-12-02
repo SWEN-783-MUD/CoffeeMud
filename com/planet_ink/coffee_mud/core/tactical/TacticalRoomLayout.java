@@ -226,7 +226,7 @@ public final class TacticalRoomLayout
 				throw new IllegalArgumentException("Unknown terrain profile for " + key + ": " + fields[2].trim());
 
 			palette.put(Character.valueOf(symbol), new GridTerrain(id, name, symbol,
-				profile.blocksMovement(), profile.blocksSight(), profile.blocksMelee()));
+				profile.blocksMovement(), profile.blocksSight(), profile.blocksMelee(), profile.grantsLowCover()));
 		}
 
 		final Set<String> ids = new HashSet<>();

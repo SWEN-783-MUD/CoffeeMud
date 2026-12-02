@@ -844,7 +844,7 @@ public class EncounterManager
 			{
 				final MOB mob=member.getMob();
 				current.recordKnockout(member);
-				final boolean standing=isStanding(member);
+				final boolean standing=EncounterHealth.isStanding(member);
 				if(mob.isMonster())
 				{
 					hasHostiles=true;
@@ -884,12 +884,12 @@ public class EncounterManager
 			for(int count=0;count<current.getParticipants().size();count++)
 			{
 				final EncounterParticipant actor=current.getCurrentParticipant();
-				if(actor==null || isStanding(actor))
+				if(actor==null || EncounterHealth.isStanding(actor))
 					break;
 				current.endTurn(actor);
 			}
 			final EncounterParticipant actor=current.getCurrentParticipant();
-			if(!hasPlayers || actor==null || !actor.getMob().isMonster() || !isStanding(actor))
+			if(!hasPlayers || actor==null || !actor.getMob().isMonster() || !EncounterHealth.isStanding(actor))
 			{
 				npcTurn=null;
 				return;
@@ -1127,11 +1127,11 @@ public class EncounterManager
 			for(final EncounterParticipant member : current.getParticipants())
 			{
 				if(member.getMob().isMonster())
-					enemyStanding|=isStanding(member);
+					enemyStanding|=EncounterHealth.isStanding(member);
 				else
 				{
 					hasPlayers=true;
-					if(isStanding(member))
+					if(EncounterHealth.isStanding(member))
 						return false;
 				}
 			}
@@ -1206,17 +1206,6 @@ public class EncounterManager
 	}
 
 	/**
-	 * Tests minimal HP/death eligibility without inventing full KO conditions.
-	 * @param member enrolled participant to inspect
-	 * @return whether the participant is present as a living, positive-HP object
-	 */
-	private boolean isStanding(final EncounterParticipant member)
-	{
-		return !member.getMob().amDestroyed() && !member.getMob().amDead()
-			&& !EncounterHealth.isKnockedOut(member.getMob()) && member.getMob().curState().getHitPoints()>0;
-	}
-
-	/**
 	 * Executes at most the captured NPC's remaining actions under owner locks.
 	 * Policy decisions go through the same resolver as players. Rejection or no
 	 * progress ends the turn rather than spinning. Incapacitated/displaced NPCs
@@ -1241,7 +1230,7 @@ public class EncounterManager
 					if(current.getState()!=GeneralEncounter.State.ACTIVE
 					|| current.getCurrentParticipant()!=task.actor || current.getRound()!=task.round)
 						break;
-					if(!isStanding(task.actor) || task.actor.getMob().location()!=room || !room.isInhabitant(task.actor.getMob()))
+					if(!EncounterHealth.isStanding(task.actor) || task.actor.getMob().location()!=room || !room.isInhabitant(task.actor.getMob()))
 						break;
 					final int before=task.actor.getActionsRemaining();
 					final ActionOutcome outcome=npcResolver.resolve(new ActionRequest(current,task.actor,npcPolicy.chooseAction(current,task.actor)));
@@ -1249,7 +1238,7 @@ public class EncounterManager
 						break;
 					boolean targetRemains=false;
 					for(final EncounterParticipant member : current.getParticipants())
-						if(!member.getMob().isMonster() && isStanding(member))
+						if(!member.getMob().isMonster() && EncounterHealth.isStanding(member))
 							targetRemains=true;
 					if(!targetRemains)
 						break;
