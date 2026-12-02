@@ -302,11 +302,22 @@ public final class TacticalEncounterText
 		return doorways;
 	}
 
+	static String openingTurnOrder(final TacticalEncounterView view)
+	{
+		final StringJoiner order = new StringJoiner(", ");
+		for(final Combatant combatant : view.combatantsInTurnOrder())
+			order.add(combatant.isViewer() ? CMLib.lang().L("You")
+				: CMLib.lang().L("@x1 (@x2)", combatant.name(), combatant.selector()));
+		return CMLib.lang().L("Turn order | @x1", order.toString());
+	}
+
 	private static Display render(final TacticalEncounterView view, final Doorways doorways)
 	{
 		final Map<GridCoordinate, Character> markers = new HashMap<>();
 		final StringBuilder roster = new StringBuilder();
-		for(final Combatant combatant : view.combatants())
+		final Combatant acting = view.visibleTurn().orElse(null);
+		final Combatant nextInOrder = view.visibleNext().orElse(null);
+		for(final Combatant combatant : view.combatantsInTurnOrder())
 		{
 			if(combatant.occupiesTile())
 				markers.put(combatant.tile(), Character.valueOf(combatant.marker()));
@@ -328,7 +339,15 @@ public final class TacticalEncounterText
 			case DEFEATED:
 				roster.append(CMLib.lang().L(" (defeated)"));
 				break;
-			default:
+			case PRESENT:
+				if(combatant == acting)
+					roster.append(CMLib.lang().L(" (acting)"));
+				else
+				if(combatant == nextInOrder)
+					roster.append(view.turnHasPassed(combatant) ? CMLib.lang().L(" (acted, next round)") : CMLib.lang().L(" (next)"));
+				else
+				if(view.turnHasPassed(combatant))
+					roster.append(CMLib.lang().L(" (acted)"));
 				break;
 			}
 			roster.append("\n\r");
@@ -347,6 +366,8 @@ public final class TacticalEncounterText
 		final StringBuilder out = new StringBuilder();
 		if(doorways.labels.length() > 0)
 			out.append(doorways.labels).append("\n\r");
+		if(view.hasActiveTurn())
+			out.append(CMLib.lang().L("^HTurn order^N\n\r"));
 		out.append(roster);
 
 		if(view.hasActiveTurn())

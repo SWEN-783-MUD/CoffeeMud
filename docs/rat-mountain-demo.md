@@ -33,6 +33,8 @@ dungeon run and retains the old demo database on disk.
    `EXPLORE AVOID NOTICE` for a Stealth initiative roll if desired.
    `KILL RAT` opens the encounter. During the fight, use `TACTICALMAP`,
    `STRIDE`, `STRIKE` with the target ID, and `ENDTURN`.
+   The combat legend lists visible characters in initiative order and marks
+   who is acting, who goes next, and whose turn has passed this round.
 4. Keep an ally within two legal steps to discourage the rats from
    converging on you. Professor N can `RAISESHIELD`. Daniel's staff can
    reach across a friendly bridge tile.

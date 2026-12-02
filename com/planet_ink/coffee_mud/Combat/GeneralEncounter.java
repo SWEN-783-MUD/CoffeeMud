@@ -250,7 +250,7 @@ public class GeneralEncounter implements Encounter
 		final List<Combatant> lastSeen = unconscious.get(observer);
 		if(lastSeen != null)
 			return Optional.of(new TacticalEncounterView(occupancy.layout(), sightModes.getOrDefault(observer, initialSightMode),
-				lastSeen, round, false, null, null, -1, observer.getProfile().speedFeet, true, state == State.AWAITING_RESCUE));
+				lastSeen, round, -1, null, null, -1, observer.getProfile().speedFeet, true, state == State.AWAITING_RESCUE));
 
 		if(selectedMode != null)
 			sightModes.put(observer, selectedMode);
@@ -259,8 +259,9 @@ public class GeneralEncounter implements Encounter
 		final EncounterParticipant turn = getCurrentParticipant();
 		final Combatant visibleTurn = visibleParticipant(visible, turn);
 		final Combatant next = turn == null ? null : visibleParticipant(visible, nextStandingParticipant());
-		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn, next,
-			turn == observer ? observer.getActionsRemaining() : -1, observer.getProfile().speedFeet, false, state == State.AWAITING_RESCUE));
+		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round,
+			turn == null ? -1 : currentParticipantIndex, visibleTurn, next, turn == observer ? observer.getActionsRemaining() : -1,
+			observer.getProfile().speedFeet, false, state == State.AWAITING_RESCUE));
 	}
 
 	private Combatant visibleParticipant(final List<Combatant> visible, final EncounterParticipant member)
@@ -313,7 +314,7 @@ public class GeneralEncounter implements Encounter
 				: (unconscious.containsKey(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
 			final boolean self = participant == observer;
 			final int hp = status == ParticipantStatus.PRESENT ? Math.max(0, character.curState().getHitPoints()) : 0;
-			visible.add(new Combatant(slot, self, self ? '@' : marker, character.name(viewer), tile, status,
+			visible.add(new Combatant(slot, turnOrder.indexOf(participant), self, self ? '@' : marker, character.name(viewer), tile, status,
 				hp, participant.getProfile().maxHitPoints));
 		}
 		return visible;

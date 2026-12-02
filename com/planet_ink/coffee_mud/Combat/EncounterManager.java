@@ -738,6 +738,11 @@ public class EncounterManager
 			}
 			else
 				viewer.tell(opening);
+
+			// Give players the opening order before a scheduled NPC can act.
+			if(first != null && first.getMob().isMonster())
+				current.tacticalView(viewer, null).filter(TacticalEncounterView::hasActiveTurn)
+					.map(TacticalEncounterText::openingTurnOrder).ifPresent(viewer::tell);
 		}
 	}
 

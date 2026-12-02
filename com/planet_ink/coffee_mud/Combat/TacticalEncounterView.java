@@ -2,6 +2,7 @@ package com.planet_ink.coffee_mud.Combat;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -36,6 +37,7 @@ public final class TacticalEncounterView
 	public static final class Combatant
 	{
 		private final int rosterSlot;
+		private final int turnIndex;
 		private final boolean viewer;
 		private final char marker;
 		private final String name;
@@ -44,10 +46,11 @@ public final class TacticalEncounterView
 		private final int hitPoints;
 		private final int maxHitPoints;
 
-		Combatant(final int rosterSlot, final boolean viewer, final char marker, final String name, final GridCoordinate tile,
-				  final ParticipantStatus status, final int hitPoints, final int maxHitPoints)
+		Combatant(final int rosterSlot, final int turnIndex, final boolean viewer, final char marker, final String name,
+				  final GridCoordinate tile, final ParticipantStatus status, final int hitPoints, final int maxHitPoints)
 		{
 			this.rosterSlot = rosterSlot;
+			this.turnIndex = turnIndex;
 			this.viewer = viewer;
 			this.marker = marker;
 			this.name = name;
@@ -76,7 +79,7 @@ public final class TacticalEncounterView
 
 		Combatant unconscious()
 		{
-			return new Combatant(rosterSlot, viewer, marker, name, tile, ParticipantStatus.UNCONSCIOUS, 0, maxHitPoints);
+			return new Combatant(rosterSlot, turnIndex, viewer, marker, name, tile, ParticipantStatus.UNCONSCIOUS, 0, maxHitPoints);
 		}
 
 		/** @return the name the viewer is allowed to read */
@@ -126,7 +129,7 @@ public final class TacticalEncounterView
 	private final SightMode sightMode;
 	private final List<Combatant> combatants;
 	private final int round;
-	private final boolean activeTurn;
+	private final int currentTurnIndex;
 	private final Combatant visibleTurn;
 	private final Combatant visibleNext;
 	private final int viewerActions;
@@ -135,7 +138,7 @@ public final class TacticalEncounterView
 	private final boolean awaitingRescue;
 
 	TacticalEncounterView(final TacticalLayout layout, final SightMode sightMode, final List<Combatant> combatants,
-						  final int round, final boolean activeTurn, final Combatant visibleTurn, final Combatant visibleNext,
+						  final int round, final int currentTurnIndex, final Combatant visibleTurn, final Combatant visibleNext,
 						  final int viewerActions, final int viewerSpeedFeet,
 						  final boolean viewerUnconscious, final boolean awaitingRescue)
 	{
@@ -143,7 +146,7 @@ public final class TacticalEncounterView
 		this.sightMode = sightMode;
 		this.combatants = Collections.unmodifiableList(new ArrayList<>(combatants));
 		this.round = round;
-		this.activeTurn = activeTurn;
+		this.currentTurnIndex = currentTurnIndex;
 		this.visibleTurn = visibleTurn;
 		this.visibleNext = visibleNext;
 		this.viewerActions = viewerActions;
@@ -164,10 +167,22 @@ public final class TacticalEncounterView
 		return sightMode;
 	}
 
-	/** @return the read-only list used by both the map and legend */
+	/** @return the read-only list in stable roster order */
 	public List<Combatant> combatants()
 	{
 		return combatants;
+	}
+
+	List<Combatant> combatantsInTurnOrder()
+	{
+		final List<Combatant> ordered = new ArrayList<>(combatants);
+		ordered.sort(Comparator.comparingInt(combatant -> combatant.turnIndex));
+		return ordered;
+	}
+
+	boolean turnHasPassed(final Combatant combatant)
+	{
+		return hasActiveTurn() && combatant.turnIndex >= 0 && combatant.turnIndex < currentTurnIndex;
 	}
 
 	/**
@@ -209,7 +224,7 @@ public final class TacticalEncounterView
 	/** @return whether there is an active turn, even when its participant is unseen */
 	public boolean hasActiveTurn()
 	{
-		return activeTurn;
+		return currentTurnIndex >= 0;
 	}
 
 	/** @return the active participant when their identity is visible */

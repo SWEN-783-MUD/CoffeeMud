@@ -3,16 +3,19 @@ package com.planet_ink.coffee_mud.Tests;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
 import com.planet_ink.coffee_mud.core.CMLib;
 import com.planet_ink.coffee_mud.core.Directions;
+import com.planet_ink.coffee_mud.core.MiniJSON;
 import com.planet_ink.coffee_mud.core.demo.RatMountain;
 import com.planet_ink.coffee_mud.core.demo.RatMountainHero;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
@@ -36,7 +39,14 @@ public class RatMountainTest extends StdTest
 		CMLib.tacticalRooms().activate();
 
 		final List<Runnable> tasks = new ArrayList<>();
-		try(RatMountain run = new RatMountain(() -> 0L, (task, delay) -> tasks.add(task), sides -> sides == 20 ? 19 : 3);
+		final int[] openingRolls = {5, 5, 5, 5, 20, 5, 5};
+		final AtomicInteger d20Rolls = new AtomicInteger();
+		try(RatMountain run = new RatMountain(() -> 0L, (task, delay) -> tasks.add(task), sides -> {
+				if(sides != 20)
+					return 3;
+				final int index = d20Rolls.getAndIncrement();
+				return index < openingRolls.length ? openingRolls[index] : 19;
+			});
 			TestPlayer michael = new TestPlayer("TrailMichael", run.village());
 			TestPlayer kobe = new TestPlayer("TrailKobe", run.village());
 			TestPlayer daniel = new TestPlayer("TrailDaniel", run.village());
@@ -48,7 +58,7 @@ public class RatMountainTest extends StdTest
 			run.register(professor.getMob(), RatMountainHero.PROFESSOR);
 			joinParty(daniel, michael, kobe, professor);
 			explore(run, michael, kobe, daniel, professor);
-			verifyWipe(run, daniel, kobe);
+			verifyWipe(run, tasks, daniel, kobe);
 			victory(run, tasks, daniel, michael, kobe, professor);
 			return null;
 		}
@@ -109,16 +119,31 @@ public class RatMountainTest extends StdTest
 		check(daniel.getMob().location() == run.footbridge(), "North must stay blocked before the fight");
 	}
 
-	private void verifyWipe(final RatMountain run, final TestPlayer daniel, final TestPlayer kobe)
+	private void verifyWipe(final RatMountain run, final List<Runnable> tasks, final TestPlayer daniel,
+							final TestPlayer kobe) throws MiniJSON.MJSONException
 	{
 		final EncounterManager manager = run.footbridge().getEncounterManager();
-		daniel.command("KILL", "RAT");
+		final String opening = daniel.command("KILL", "RAT");
 		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
 		check(encounter != null && encounter.getRound() == 1 && encounter.getParticipants().size() == 7,
 			"The opening should enroll four heroes and three posted rats");
+		check(encounter.getCurrentParticipant() == encounter.getParticipants().get(4) && tasks.size() == 1
+			&& opening.contains("Turn order | Rat (#5), You"),
+			"The opening should announce the rolled order before the rat acts: " + opening);
+
+		final String packet = TacticalEncounterText.packetFor(daniel.getMob(), true).get();
+		final String legend = new MiniJSON().parseObject(packet).getCheckedString("details");
+		final int first = legend.indexOf("Rat [G5] (#5) | 20/20 HP (acting)");
+		final int next = legend.indexOf("You [G8] | 13/13 HP (next)");
+		check(first >= 0 && next > first, "The browser legend should list the acting rat before the next hero: " + legend);
+
+		tasks.get(0).run();
 		final EncounterParticipant mage = encounter.getCurrentParticipant();
 		check(mage.getMob() == daniel.getMob() && mage.getProfile().weapon.reachFeet == 10
 			&& mage.getProfile().weapon.damageBonus == 1, "Admission should preserve the equipped staff upgrade");
+		final String after = daniel.command("TACTICALMAP");
+		check(after.contains("(#5) | 20/20 HP (acted)") && after.contains("HP (acting)"),
+			"The text legend should mark the rat's completed turn and the current actor: " + after);
 
 		for(final EncounterParticipant member : encounter.getParticipants())
 			if(!member.getMob().isMonster())
