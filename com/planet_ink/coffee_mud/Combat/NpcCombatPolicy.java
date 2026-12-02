@@ -35,6 +35,20 @@ public final class NpcCombatPolicy
 	public EncounterAction chooseAction(final GeneralEncounter encounter, final EncounterParticipant actor,
 										final List<EncounterParticipant> candidates)
 	{
+		return chooseAction(encounter, actor, candidates, true);
+	}
+
+	/**
+	 * Applies ordinary NPC targeting while optionally keeping the actor at its post.
+	 * @param encounter active encounter supplying the board
+	 * @param actor NPC whose current turn is being evaluated
+	 * @param candidates permitted targets, in priority order for ties
+	 * @param mayStride whether the NPC can approach if no immediate strike is legal
+	 * @return a shared encounter action
+	 */
+	public EncounterAction chooseAction(final GeneralEncounter encounter, final EncounterParticipant actor,
+										final List<EncounterParticipant> candidates, final boolean mayStride)
+	{
 		final GridCoordinate origin = encounter.positionOf(actor).orElse(null);
 		final List<GridCoordinate> targets = new ArrayList<>();
 		StrikeAction attack = null;
@@ -65,7 +79,7 @@ public final class NpcCombatPolicy
 		if(attack != null)
 			return attack;
 
-		if(!targets.isEmpty())
+		if(mayStride && !targets.isEmpty())
 		{
 			final GridCoordinate destination = approach(encounter, actor, targets);
 			if(destination != null)

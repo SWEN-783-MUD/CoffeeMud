@@ -692,6 +692,7 @@ public class EncounterManager
 			if(!current.activateWithInitiative(dice))
 				return false;
 			announceOpening(current);
+			onEncounterStarted(current);
 			continueTurns(current);
 			return true;
 		}
@@ -704,6 +705,14 @@ public class EncounterManager
 		if(failed)
 			cancelSetup(current);
 		return false;
+	}
+
+	/**
+	 * Receives an activated encounter before the first NPC turn is scheduled.
+	 * @param current newly active encounter with its full opening roster
+	 */
+	protected void onEncounterStarted(final GeneralEncounter current)
+	{
 	}
 
 	private void announceInitiative(final GeneralEncounter current, final EncounterParticipant member)
