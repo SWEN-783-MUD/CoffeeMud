@@ -86,6 +86,9 @@ public final class RatMountain implements AutoCloseable
 		this.dice = dice;
 		area = CMClass.getAreaType("StdArea");
 		area.setName(AREA_ID);
+		// The demo route stays readable when CoffeeMud's outdoor clock advances.
+		area.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
+		area.recoverPhyStats();
 		CMLib.map().addArea(area);
 
 		village = room(0, "Village Square", "A hand-painted sign welcomes you to Rat Mountain. The smithy is west, the schoolhouse east, and Market Lane leads north.");
@@ -201,7 +204,6 @@ public final class RatMountain implements AutoCloseable
 		room.setRoomID(AREA_ID + "#" + id);
 		room.setDisplayText(name);
 		room.setDescription(description);
-		room.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
 		room.recoverPhyStats();
 		area.addProperRoom(room);
 		rooms.add(room);
