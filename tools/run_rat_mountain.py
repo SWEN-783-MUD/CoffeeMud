@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -53,12 +54,54 @@ const connectRatMountain = setInterval(() => {{
     (siplet.parent / "rat-mountain.html").write_text(source, encoding="utf-8")
 
 
-def main():
-    """Keep a disposable runtime and stop the host gracefully on Ctrl+C."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--accounts", type=Path, help="use a local Java properties file keyed by the four login names")
-    args = parser.parse_args()
+def reuse_runtime(runtime, accounts):
+    """Start a fresh run with an existing build, accounts and loopback ports."""
+    runtime = runtime.resolve()
+    runs = (REPO / "test-output").resolve()
+    if not runtime.is_relative_to(runs) or not (runtime / "RatMountainHost.class").is_file():
+        raise ValueError("Choose a compiled Rat Mountain runtime under test-output.")
 
+    run = runtime.parent
+    accounts = accounts.resolve() if accounts else run / "accounts.properties"
+    if not accounts.is_file():
+        raise ValueError(f"Cannot read the account file at {accounts}.")
+
+    ini = runtime / "coffeemud.ini"
+    config = ini.read_text(encoding="utf-8")
+    web_config = (runtime / "web/pub.ini").read_text(encoding="utf-8")
+    mud_setting = re.search(r"^PORT=(\d+)$", config, re.MULTILINE)
+    web_setting = re.search(r"^PORT=(\d+)$", web_config, re.MULTILINE)
+    if mud_setting is None or web_setting is None:
+        raise ValueError("The existing runtime must have one MUD port and one Siplet port.")
+    mud_port = int(mud_setting[1])
+    web_port = int(web_setting[1])
+
+    # Refuse to touch a running demo. A closed port can be reused immediately
+    # when the process that owned it has stopped.
+    for port in (mud_port, web_port):
+        with socket.socket() as probe:
+            probe.settimeout(0.5)
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise ValueError(f"Rat Mountain already has a listener on port {port}.")
+
+    db = Path(tempfile.mkdtemp(prefix="fakedb-restart-", dir=runtime / "resources"))
+    shutil.copyfile(REPO / "guides/database/fakedb.schema", db / "fakedb.schema")
+    config = re.sub(r"^DBSERVICE=.*$", f"DBSERVICE=jdbc:fakedb:resources/{db.name}", config, flags=re.MULTILINE)
+    config = re.sub(r"^LOGNAME=.*$", f"LOGNAME={db.name}", config, flags=re.MULTILINE)
+    ini.write_text(config, encoding="utf-8")
+
+    # Ignore readiness and shutdown markers left by the previous process.
+    for name in ("ready.flag", "shutdown.flag"):
+        marker = runtime / name
+        if marker.exists():
+            marker.rename(run / f"{name}.{db.name}")
+
+    classpath = os.pathsep.join(str(path) for path in (runtime, runtime / "lib/js.jar", runtime / "lib/jzlib.jar"))
+    return runtime, accounts, mud_port, web_port, classpath, run / f"host-{db.name}.log"
+
+
+def build_runtime(accounts):
+    """Prepare and compile a new disposable host."""
     loc = REPO / "test-output"
     loc.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="rat-mountain-", dir=loc))
@@ -69,8 +112,8 @@ def main():
         web_port = free_port()
     configure(runtime, mud_port, web_port)
 
-    if args.accounts:
-        accounts = args.accounts.resolve()
+    if accounts:
+        accounts = accounts.resolve()
     else:
         accounts = run / "accounts.properties"
         with os.fdopen(os.open(accounts, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
@@ -81,16 +124,34 @@ def main():
     classpath = compile_sources(runtime, run)
     subprocess.run([java_tool("javac"), "-encoding", "UTF-8", "-cp", classpath, "-d", str(runtime),
                     str(REPO / "tools/RatMountainHost.java")], check=True)
+    return runtime, accounts, mud_port, web_port, classpath, run / "host.log"
+
+
+def main():
+    """Keep a disposable runtime and stop the host gracefully on Ctrl+C."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--accounts", type=Path, help="use a local Java properties file keyed by the four login names")
+    parser.add_argument("--reuse-runtime", type=Path, help="start a fresh demo from an existing build on its original ports")
+    args = parser.parse_args()
+
+    if args.reuse_runtime:
+        try:
+            instance = reuse_runtime(args.reuse_runtime, args.accounts)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        instance = build_runtime(args.accounts)
+    runtime, accounts, mud_port, web_port, classpath, log_path = instance
 
     command = [java_tool("java"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Xmx512m",
                "-cp", classpath, "RatMountainHost", str(accounts)]
-    with (run / "host.log").open("w", encoding="utf-8") as log:
+    with log_path.open("w", encoding="utf-8") as log:
         host = subprocess.Popen(command, cwd=runtime, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 120
             while not (runtime / "ready.flag").exists():
                 if host.poll() is not None or time.monotonic() >= deadline:
-                    raise RuntimeError(f"Rat Mountain failed to start. See {run / 'host.log'}")
+                    raise RuntimeError(f"Rat Mountain failed to start. See {log_path}")
                 time.sleep(0.2)
 
             print(f"Siplet: http://127.0.0.1:{web_port}/siplet/rat-mountain.html", flush=True)

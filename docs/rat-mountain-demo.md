@@ -12,6 +12,11 @@ with passwords keyed by `Michael`, `Kobe`, `Daniel`, and `ProfessorN`. The
 launcher otherwise generates passwords in the local run directory. Press
 Ctrl+C in the host terminal to stop it.
 
+To restart an existing build from your own terminal, use
+`python tools/run_rat_mountain.py --reuse-runtime <runtime-path>`.
+This keeps the original ports and passwords. Each restart begins a fresh
+dungeon run and retains the old demo database on disk.
+
 ## Explore and fight
 
 1. Form a party at the Village Square. The smithy is west and the schoolhouse
