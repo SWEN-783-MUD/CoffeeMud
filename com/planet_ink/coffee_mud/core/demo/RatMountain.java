@@ -22,6 +22,7 @@ import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
 import com.planet_ink.coffee_mud.Common.interfaces.CMMsg;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
 import com.planet_ink.coffee_mud.Exits.StdExit;
+import com.planet_ink.coffee_mud.Items.Basic.Spring;
 import com.planet_ink.coffee_mud.Items.interfaces.Container;
 import com.planet_ink.coffee_mud.Items.interfaces.Item;
 import com.planet_ink.coffee_mud.Items.interfaces.Wearable;
@@ -34,7 +35,7 @@ import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.interfaces.Environmental;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 
-/** One shared Rat Mountain Odyssey run, from the village through the climb. */
+/** One shared Rat Mountain Odyssey run, from the village to the Rat King's throne. */
 public final class RatMountain implements AutoCloseable
 {
 	/** Internal CoffeeMud area and room-ID prefix. */
@@ -44,6 +45,9 @@ public final class RatMountain implements AutoCloseable
 
 	private static final CombatProfile RAT = new CombatProfile(20, 14, 25, 3, 4, 14,
 		new WeaponProfile(5, 3, 1, 4, 0), false);
+	private static final CombatProfile MINION = new CombatProfile(12, 14, 25, 3, 4, 14, RAT.weapon, false);
+	private static final CombatProfile RAT_KING = new CombatProfile(48, 16, 25, 5, 4, 14,
+		new WeaponProfile(10, 8, 1, 8, 3), false);
 
 	private final Area area;
 	private final List<Room> rooms = new ArrayList<>();
@@ -59,6 +63,7 @@ public final class RatMountain implements AutoCloseable
 	private final Room village;
 	private final Checkpoint bridge;
 	private final Checkpoint highPass;
+	private final Checkpoint throne;
 	private final Container cache;
 
 	/**
@@ -100,19 +105,17 @@ public final class RatMountain implements AutoCloseable
 		stream.addItem(cache);
 		restoreCache();
 
-		bridge = new Checkpoint(100, "Footbridge",
+		bridge = ratCheckpoint(100, "Footbridge",
 			"A two-lane plank bridge crosses a broad stream. Three rats watch the crossing. SURVEY shows their posts.",
 			"A rat with muddy paws watches the bridge.", "G5", "F2", "F4");
 		connect(nearBank, Directions.NORTH, bridge.room, Directions.SOUTH);
 
 		final Room upper = buildClimb();
-		highPass = new Checkpoint(110, "High Pass",
+		highPass = ratCheckpoint(110, "High Pass",
 			"A basalt outcrop splits the ledge into two lanes. Five rats hold the pass below the summit gate. SURVEY shows their posts.",
 			"A grey rat watches the trail among the basalt.", "F7", "E5", "K5", "J4", "G3");
 		connect(upper, Directions.NORTH, highPass.room, Directions.SOUTH);
-		final Room summit = room(111, "Summit Approach",
-			"The wind drops. Above the stone steps, a golden rat glints in the sun.");
-		gate(highPass, summit);
+		throne = buildSummit();
 	}
 
 	/** @return the village entrance and reset destination */
@@ -215,6 +218,48 @@ public final class RatMountain implements AutoCloseable
 		return upper;
 	}
 
+	private Checkpoint buildSummit()
+	{
+		final Room approach = room(111, "Summit Approach",
+			"The wind drops. Above the stone steps to the north, a golden rat glints in the sun.");
+		final Room shrine = room(112, "Golden Rat Shrine",
+			"A gilded rat watches over bowls of grain. The Sacred Pool is west, the Bell Terrace east, and the temple north.");
+		final Room pool = room(113, "Sacred Pool",
+			"Clear water wells up through the stone. Gather here and DRINK POOL to restore the group's HP.");
+		final Room terrace = room(114, "Bell Terrace",
+			"Little brass bells hang over the cliff. An old placard asks visitors to ring the smallest bell for the largest rat.");
+		final Room temple = room(115, "Rat Temple",
+			"Stone footprints mark the path to the throne room north. Try SAYTO KEEPER TRAIL.");
+
+		gate(highPass, approach);
+		connect(approach, Directions.NORTH, shrine, Directions.SOUTH);
+		connect(shrine, Directions.WEST, pool, Directions.EAST);
+		connect(shrine, Directions.EAST, terrace, Directions.WEST);
+		connect(shrine, Directions.NORTH, temple, Directions.SOUTH);
+		pool.addItem(new HealingPool());
+		guide(temple, "Rat Keeper", "Congratulations on reaching the summit! Regroup at the pool before you challenge the king. His minions all listen to the same command.", null);
+
+		final Checkpoint finale = new Checkpoint(120, "Rat King's Throne",
+			"Two orange lava pools frame a golden rat statue. The Rat King watches from his throne, with five minions between him and the entrance. SURVEY shows their posts.");
+		final MOB king = finale.postEnemy("Rat King", "The Rat King sits on a carved throne.", RAT_KING, "H3");
+		for(final String tile : new String[] {"F7", "K7", "H8", "G9", "J9"})
+			finale.postEnemy("Rat Minion", "A rat minion waits for the king's command.", MINION, tile);
+		finale.court = new RatCourtPolicy(king, dice);
+		finale.prepare();
+		connect(temple, Directions.NORTH, finale.room, Directions.SOUTH);
+		return finale;
+	}
+
+	private Checkpoint ratCheckpoint(final int id, final String name, final String description, final String display,
+									 final String... posts)
+	{
+		final Checkpoint checkpoint = new Checkpoint(id, name, description);
+		for(final String tile : posts)
+			checkpoint.postEnemy("Rat", display, RAT, tile);
+		checkpoint.prepare();
+		return checkpoint;
+	}
+
 	private Room room(final int id, final String name, final String description)
 	{
 		return room(id, name, description, null);
@@ -260,11 +305,11 @@ public final class RatMountain implements AutoCloseable
 		return npc;
 	}
 
-	private MOB rat(final Room room, final String display)
+	private MOB rat(final Room room, final String name, final String display, final CombatProfile profile)
 	{
-		final MOB rat = inhabitant(room, "Rat", "Rat", display);
+		final MOB rat = inhabitant(room, "Rat", name, display);
 		rat.setWimpHitPoint(0);
-		rat.baseState().setHitPoints(RAT.maxHitPoints);
+		rat.baseState().setHitPoints(profile.maxHitPoints);
 		rat.recoverMaxState();
 		rat.resetToMaxState();
 		return rat;
@@ -379,11 +424,26 @@ public final class RatMountain implements AutoCloseable
 			&& msg.source() != heroes.get(RatMountainHero.KOBE);
 	}
 
-	private synchronized void resetAfterDefeat()
+	private synchronized void healAtPool(final Room room, final MOB drinker)
 	{
-		// The current manager already restored its own enemies before calling this.
+		if(!heroes.containsValue(drinker) || drinker.location() != room)
+			return;
+		for(final MOB player : heroes.values())
+		{
+			if(player.location() != room || player.amDead() || player.amDestroyed())
+				continue;
+			player.curState().setHitPoints(player.maxState().getHitPoints());
+			player.tell(CMLib.lang().L("The sacred pool restores your HP."));
+		}
+	}
+
+	private synchronized void resetExpedition(final String message)
+	{
+		// On a wipe the active manager has already restored its own enemies.
 		bridge.resetIfCleared();
 		highPass.resetIfCleared();
+		throne.resetIfCleared();
+
 		for(final Item item : gear)
 			item.destroy();
 		gear.clear();
@@ -397,7 +457,29 @@ public final class RatMountain implements AutoCloseable
 			if(player.amDestroyed() || player.amDead())
 				continue;
 			resetHero(assigned.getKey(), player);
-			player.tell(CMLib.lang().L("Defeat. You return to the Village Square with full HP. The trail and its rewards have reset."));
+			player.tell(CMLib.lang().L(message));
+		}
+	}
+
+	private final class HealingPool extends Spring
+	{
+		HealingPool()
+		{
+			setName("the sacred pool");
+			setDisplayText("The sacred pool glimmers here.");
+		}
+
+		@Override public boolean containsLiquid() { return true; }
+
+		@Override
+		public void executeMsg(final Environmental host, final CMMsg msg)
+		{
+			super.executeMsg(host, msg);
+			if(msg.amITarget(this) && msg.targetMinor() == CMMsg.TYP_DRINK && owner() instanceof Room)
+			{
+				setLiquidRemaining(liquidHeld());
+				healAtPool((Room)owner(), msg.source());
+			}
 		}
 	}
 
@@ -405,31 +487,39 @@ public final class RatMountain implements AutoCloseable
 	{
 		private final Room room;
 		private final String name;
-		private final Map<MOB, GridCoordinate> ratPosts = new LinkedHashMap<>();
-		private final List<EncounterEnemySnapshot> startingRats = new ArrayList<>();
+		private final Map<MOB, GridCoordinate> hostilePosts = new LinkedHashMap<>();
+		private final Map<MOB, CombatProfile> enemyProfiles = new LinkedHashMap<>();
+		private final List<EncounterEnemySnapshot> startingEnemies = new ArrayList<>();
+		private RatCourtPolicy court;
 		private volatile boolean cleared;
 
-		Checkpoint(final int id, final String name, final String description, final String ratDisplay, final String... posts)
+		Checkpoint(final int id, final String name, final String description)
 		{
 			this.name = name;
 			room = room(id, name, description, this);
-			for(final String tile : posts)
-			{
-				final MOB enemy = rat(room, ratDisplay);
-				ratPosts.put(enemy, GridCoordinate.parse(tile));
-				startingRats.add(new EncounterEnemySnapshot(enemy));
-			}
+		}
 
+		MOB postEnemy(final String enemyName, final String display, final CombatProfile profile, final String tile)
+		{
+			final MOB enemy = rat(room, enemyName, display, profile);
+			hostilePosts.put(enemy, GridCoordinate.parse(tile));
+			enemyProfiles.put(enemy, profile);
+			startingEnemies.add(new EncounterEnemySnapshot(enemy));
+			return enemy;
+		}
+
+		void prepare()
+		{
 			final EncounterManager manager = room.getEncounterManager();
-			manager.setTacticalHostilePosts(ratPosts);
-			manager.setCombatProfiles(mob -> ratPosts.containsKey(mob) ? RAT : playerProfile(mob));
+			manager.setTacticalHostilePosts(hostilePosts);
+			manager.setCombatProfiles(mob -> enemyProfiles.containsKey(mob) ? enemyProfiles.get(mob) : playerProfile(mob));
 		}
 
 		void resetIfCleared()
 		{
 			if(!cleared)
 				return;
-			for(final EncounterEnemySnapshot start : startingRats)
+			for(final EncounterEnemySnapshot start : startingEnemies)
 				start.restore();
 			cleared = false;
 		}
@@ -452,19 +542,32 @@ public final class RatMountain implements AutoCloseable
 				{
 					// isHero waits for any run reset, so validate the player's room again afterward.
 					return checkpoint != null && isHero(player) && player.location() == checkpoint.room
-						&& checkpoint.ratPosts.containsKey(target) && !checkpoint.cleared;
+						&& checkpoint.hostilePosts.containsKey(target) && !checkpoint.cleared;
+				}
+
+				@Override
+				protected void onEncounterStarted(final GeneralEncounter current)
+				{
+					if(checkpoint.court != null)
+						checkpoint.court.begin(current);
 				}
 
 				@Override
 				protected EncounterAction chooseNpcAction(final GeneralEncounter encounter, final EncounterParticipant actor)
 				{
-					return pack.chooseAction(encounter, actor);
+					return checkpoint.court == null ? pack.chooseAction(encounter, actor)
+						: checkpoint.court.chooseAction(encounter, actor);
 				}
 
 				@Override
 				protected void onVictory(final GeneralEncounter completed)
 				{
 					checkpoint.cleared = true;
+					if(checkpoint.court != null)
+					{
+						resetExpedition("Victory! The Rat King and his minions are defeated. You return to the Village Square with full HP. The trail and its rewards have reset.");
+						return;
+					}
 					super.onVictory(completed);
 					showHappens(CMMsg.MSG_OK_VISUAL, CMLib.lang().L("The trail gate opens to the north."));
 				}
@@ -472,7 +575,7 @@ public final class RatMountain implements AutoCloseable
 				@Override
 				protected void onDefeat(final GeneralEncounter completed)
 				{
-					resetAfterDefeat();
+					resetExpedition("Defeat. You return to the Village Square with full HP. The trail and its rewards have reset.");
 				}
 			};
 		}

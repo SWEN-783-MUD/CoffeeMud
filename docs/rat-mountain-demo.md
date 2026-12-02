@@ -1,7 +1,7 @@
 # Rat Mountain Odyssey
 
 The route runs from the Village Square through the foothills, across the
-Footbridge, and up to the Summit Approach. It uses one shared run for Michael,
+Footbridge, and up to the Rat King's throne. It uses one shared run for Michael,
 Kobe, Daniel, and Professor N.
 
 ## Local host
@@ -49,14 +49,27 @@ dungeon run and retains the old demo database on disk.
    two lanes around a basalt outcrop, loose rubble that provides cover,
    and cliff edges you can't cross. Defeat all five 20 HP rats to open the
    gate north to the Summit Approach.
+8. Head north to the Golden Rat Shrine. Gather at the Sacred Pool to the
+   west and have one hero `DRINK POOL` to restore the HP of everyone in
+   the room. Back at the shrine, the Bell Terrace is east and the Rat
+   Temple is north. At the temple, try `SAYTO KEEPER TRAIL`.
+9. Go north from the temple and use `SURVEY` in the throne room. The lava
+   blocks movement. The golden statue blocks movement, sight, and melee
+   through it. Use `KILL RAT KING` to begin the last fight.
+10. The Rat King (48 HP) announces a randomly chosen hero. His five
+    minions (12 HP each) pursue that hero until they fall unconscious,
+    then pick another. The King stays at his throne and strikes up to
+    10 feet away while guarded. After the last minion falls, he charges
+    the standing hero with the lowest current HP.
 
-A confirmed wipe at either fight returns the cast to the Village Square at
-full HP, restores starter gear and reward locations, and resets both
-encounters and gates.
+A throne room victory or a confirmed wipe at any fight returns the cast
+to the Village Square at full HP, restores starter gear and reward
+locations, and resets all three encounters and the trail gates.
 
-The Footbridge and High Pass layouts are authored in
-`resources/tactical/rat-mountain-footbridge.properties` and
-`resources/tactical/rat-mountain-high-pass.properties`.
+The Footbridge, High Pass, and throne room layouts are authored in
+`resources/tactical/rat-mountain-footbridge.properties`,
+`resources/tactical/rat-mountain-high-pass.properties`, and
+`resources/tactical/rat-mountain-throne.properties`.
 Terrain entries can name an optional glyph color after the terrain profile.
 Siplet uses it for the glyph, while the plain-text map uses the same symbol
 and the terrain name in its legend.

@@ -1,6 +1,7 @@
 package com.planet_ink.coffee_mud.Tests;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,7 +23,7 @@ import com.planet_ink.coffee_mud.core.demo.RatMountainHero;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
 
-/** Plays both Rat Mountain checkpoints through actual player commands. */
+/** Plays Rat Mountain from the village through the throne room. */
 public class RatMountainTest extends StdTest
 {
 	/** {@inheritDoc} */
@@ -44,7 +45,7 @@ public class RatMountainTest extends StdTest
 		final AtomicInteger d20Rolls = new AtomicInteger();
 		try(RatMountain run = new RatMountain(() -> 0L, (task, delay) -> tasks.add(task), sides -> {
 				if(sides != 20)
-					return 3;
+					return Math.min(3, sides);
 				final int index = d20Rolls.getAndIncrement();
 				return index < openingRolls.length ? openingRolls[index] : 19;
 			});
@@ -62,6 +63,7 @@ public class RatMountainTest extends StdTest
 			verifyWipe(run, tasks, daniel, kobe);
 			victory(run, tasks, daniel, michael, kobe, professor);
 			verifyHighPass(run, daniel, michael, kobe, professor);
+			verifySummit(run, tasks, daniel, michael, kobe, professor);
 			return null;
 		}
 		catch(final AssertionError | Exception failure)
@@ -296,6 +298,146 @@ public class RatMountainTest extends StdTest
 		check(rats.size() == 5 && rats.stream().allMatch(rat -> rat.getProfile().maxHitPoints == 20
 			&& rat.getMob().curState().getHitPoints() == 20), "The five pass rats should begin at full HP");
 		return encounter;
+	}
+
+	private void verifySummit(final RatMountain run, final List<Runnable> tasks, final TestPlayer daniel,
+							  final TestPlayer michael, final TestPlayer kobe, final TestPlayer professor)
+	{
+		final TestPlayer[] party = {daniel, michael, kobe, professor};
+		for(final TestPlayer player : party)
+			walk(player, "NORTH", "NORTH");
+		check(daniel.getMob().location().displayText().equals("Golden Rat Shrine"), "The High Pass should lead to the shrine");
+
+		daniel.getMob().curState().setHitPoints(2);
+		michael.getMob().curState().setHitPoints(3);
+		kobe.getMob().curState().setHitPoints(4);
+		walk(daniel, "WEST");
+		walk(michael, "WEST");
+		check(daniel.command("DRINK", "POOL").contains("sacred pool restores your HP")
+			&& daniel.getMob().curState().getHitPoints() == 13 && michael.getMob().curState().getHitPoints() == 15
+			&& kobe.getMob().curState().getHitPoints() == 4, "The pool should heal heroes who gather there");
+		walk(kobe, "WEST");
+		kobe.command("DRINK", "POOL");
+		check(kobe.getMob().curState().getHitPoints() == 13, "An arriving hero should be able to drink at the pool");
+		walk(daniel, "EAST");
+		walk(michael, "EAST");
+		walk(kobe, "EAST");
+		for(final TestPlayer player : party)
+			walk(player, "NORTH");
+		check(daniel.command("SAYTO", "KEEPER", "TRAIL").contains("Congratulations"), "The Rat Keeper should greet the party");
+		for(final TestPlayer player : party)
+			walk(player, "NORTH");
+
+		final Room throne = daniel.getMob().location();
+		final String survey = daniel.command("SURVEY");
+		check(survey.contains("Lava") && survey.contains("Golden rat statue") && survey.contains("Rat King [H3]")
+			&& survey.contains("Rat Minion [J9]"), "The survey should include the final layout and enemy posts: " + survey);
+		final Object colors = TacticalLayoutText.board(CMLib.tacticalRooms().layoutFor(throne).get().layout(),
+			java.util.Collections.emptyMap(), java.util.Collections.emptySet()).get("colors");
+		check(colors instanceof Map<?, ?> && "orange".equals(((Map<?, ?>)colors).get("~")), "Siplet should receive orange lava");
+
+		final int firstTask = tasks.size();
+		final String opening = daniel.command("KILL", "RAT", "KING");
+		final EncounterManager manager = throne.getEncounterManager();
+		final GeneralEncounter fight = (GeneralEncounter)manager.getEncounter();
+		check(fight != null && fight.getParticipants().size() == 10, "Opening should enroll four heroes, five minions and the king");
+		final EncounterParticipant marked = fight.getParticipants().get(2);
+		check(opening.contains("The Rat King points at " + marked.getMob().name(daniel.getMob())),
+			"The king should announce the rolled target before any NPC acts: " + opening);
+
+		verifyCourtPhases(fight, manager, tasks, firstTask, marked, party);
+		finishEnemies(manager, fight);
+		check(daniel.output().contains("Victory! The Rat King and his minions are defeated.")
+			&& manager.getEncounter() == null && !run.footbridge().getExitInDir(Directions.NORTH).isOpen(),
+			"The finale should announce victory, release the arena and close the bridge gate");
+		for(final TestPlayer player : party)
+			check(player.getMob().location() == run.village() && player.getMob().curState().getHitPoints() == player.getMob().maxState().getHitPoints(),
+				"Winning the expedition should return the whole party to the village at full HP");
+
+		walkToBridge(party);
+		daniel.command("KILL", "RAT");
+		final EncounterManager bridge = run.footbridge().getEncounterManager();
+		finishEnemies(bridge, (GeneralEncounter)bridge.getEncounter());
+		for(final TestPlayer player : party)
+			walk(player, "NORTH");
+		walkToPass(party);
+		final Room pass = daniel.getMob().location();
+		check(!pass.getExitInDir(Directions.NORTH).isOpen(), "The summit gate should require a new victory");
+		finishEnemies(pass.getEncounterManager(), startPassFight(daniel, pass.getEncounterManager()));
+		for(final TestPlayer player : party)
+			walk(player, "NORTH", "NORTH", "NORTH", "NORTH");
+		daniel.command("KILL", "RAT", "KING");
+		final GeneralEncounter replay = (GeneralEncounter)manager.getEncounter();
+		check(replay != null && replay.getParticipants().size() == 10 && replay.getParticipants().stream()
+			.allMatch(member -> member.getMob().curState().getHitPoints() == member.getProfile().maxHitPoints),
+			"The full court and all heroes should start the next finale at full HP");
+		for(final EncounterParticipant member : replay.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().curState().setHitPoints(0);
+		manager.continueTurns(replay);
+		check(manager.getEncounter() == null && !pass.getExitInDir(Directions.NORTH).isOpen()
+			&& daniel.getMob().location() == run.village(), "A defeat at the throne should also reset the expedition");
+	}
+
+	private void verifyCourtPhases(final GeneralEncounter fight, final EncounterManager manager, final List<Runnable> tasks,
+								   final int firstTask, final EncounterParticipant marked, final TestPlayer[] party)
+	{
+		final TestPlayer daniel = party[0];
+		final EncounterParticipant king = fight.getParticipants().get(4);
+		final GridCoordinate throne = GridCoordinate.parse("H3");
+		check(king.getMob().Name().equals("Rat King") && king.getProfile().weapon.reachFeet == 10, "The king should have 10-foot reach");
+		for(final String tile : new String[] {"I10", "I7", "J3"})
+		{
+			final String stride = daniel.command("STRIDE", tile);
+			check(stride.contains("Stride to " + tile), "The Mage should reach the statue's east lane: " + stride);
+		}
+		party[3].command("ENDTURN");
+		check(fight.getCurrentParticipant() == king && tasks.size() == firstTask + 1, "The next scheduled turn should be the king's");
+		tasks.get(firstTask).run();
+		check(fight.positionOf(king).get().equals(throne) && daniel.getMob().curState().getHitPoints() < 13,
+			"The guarded king should attack from two tiles away and hold the throne");
+
+		party[1].command("ENDTURN");
+		party[2].command("ENDTURN");
+		final int markLog = party[3].output().length();
+		tasks.get(firstTask + 1).run();
+		check(!party[3].output().substring(markLog).contains("minions turn on"), "The first minion should keep the announced target");
+		marked.getMob().curState().setHitPoints(0);
+		manager.continueTurns(fight);
+		final EncounterParticipant replacement = fight.getParticipants().stream()
+			.filter(member -> !member.getMob().isMonster() && EncounterHealth.isStanding(member))
+			.reduce((first, second) -> second).get();
+		final TestPlayer replacementPlayer = Arrays.stream(party).filter(player -> player.getMob() == replacement.getMob()).findFirst().get();
+		final int replacementLog = replacementPlayer.output().length();
+		tasks.get(firstTask + 2).run();
+		check(replacementPlayer.output().substring(replacementLog).contains("The minions turn on you"),
+			"The minions should announce a new shared target after a knockout");
+
+		for(final EncounterParticipant member : fight.getParticipants())
+			if(member.getMob().isMonster() && member != king)
+				member.getMob().curState().setHitPoints(0);
+		manager.continueTurns(fight);
+		final EncounterParticipant weakest = fight.getParticipants().stream()
+			.filter(member -> !member.getMob().isMonster() && EncounterHealth.isStanding(member)).findFirst().get();
+		weakest.getMob().curState().setHitPoints(1);
+		for(int count = 0; count < party.length && fight.getCurrentParticipant() != king; count++)
+			for(final TestPlayer player : party)
+				if(fight.getCurrentParticipant() != king && fight.getCurrentParticipant().getMob() == player.getMob())
+					player.command("ENDTURN");
+		check(fight.getCurrentParticipant() == king, "The king should take his next turn after the minions fall");
+		tasks.get(tasks.size() - 1).run();
+		check(!fight.positionOf(king).get().equals(throne) && EncounterHealth.isKnockedOut(weakest.getMob())
+			&& Arrays.stream(party).anyMatch(player -> player.output().contains("The Rat King charges")),
+			"The unguarded king should leave the throne and take down the weakest standing hero");
+	}
+
+	private void finishEnemies(final EncounterManager manager, final GeneralEncounter fight)
+	{
+		check(fight != null, "An active encounter is needed to resolve victory");
+		for(final EncounterParticipant member : fight.getParticipants())
+			if(member.getMob().isMonster())
+				member.getMob().curState().setHitPoints(0);
+		manager.continueTurns(fight);
 	}
 
 	private void walkToPass(final TestPlayer... players)
