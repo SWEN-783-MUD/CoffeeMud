@@ -15,6 +15,8 @@ public class EncounterParticipant
 {
 	/** The player or NPC represented by this participant. */
 	private final MOB mob;
+	/** Stats and equipment fixed at enrollment. */
+	private final CombatProfile profile;
 	/** Encounter-only budget; not synchronized with CoffeeMUD's native actions. */
 	private int actionsRemaining;
 	/** Successful activity executions classified as attacks, including misses. */
@@ -44,8 +46,26 @@ public class EncounterParticipant
 	 */
 	public EncounterParticipant(final MOB mob, final ExplorationContext approach)
 	{
-		this.mob=Objects.requireNonNull(mob, "mob");
-		this.approach=approach;
+		this(mob, approach, CombatProfile.capture(Objects.requireNonNull(mob, "mob")));
+	}
+
+	/**
+	 * Creates a participant with an explicit encounter profile.
+	 * @param mob participating character
+	 * @param approach saved room entry, or null if none was supplied
+	 * @param profile fixed encounter stats and equipment
+	 */
+	public EncounterParticipant(final MOB mob, final ExplorationContext approach, final CombatProfile profile)
+	{
+		this.mob = Objects.requireNonNull(mob, "mob");
+		this.approach = approach;
+		this.profile = Objects.requireNonNull(profile, "profile");
+	}
+
+	/** @return this participant's admission stats and equipment */
+	public CombatProfile getProfile()
+	{
+		return profile;
 	}
 
 	/**

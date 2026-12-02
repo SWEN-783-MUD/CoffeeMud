@@ -354,7 +354,7 @@ public final class TacticalEncounterText
 			final String round = Integer.toString(view.round());
 			if(view.viewerActions().isPresent())
 				out.append(CMLib.lang().L("\n\rRound @x1 | Your turn | Actions: @x2 | Stride: @x3 ft",
-					round, Integer.toString(view.viewerActions().getAsInt()), Integer.toString(StrideAction.SPEED_FEET)));
+					round, Integer.toString(view.viewerActions().getAsInt()), Integer.toString(view.viewerSpeedFeet())));
 			else
 				out.append(CMLib.lang().L("\n\rRound @x1 | Turn: @x2", round,
 					view.visibleTurn().map(Combatant::name).orElseGet(() -> CMLib.lang().L("Unseen participant"))));

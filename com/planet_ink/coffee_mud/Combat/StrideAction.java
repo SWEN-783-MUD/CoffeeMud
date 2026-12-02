@@ -23,9 +23,6 @@ import com.planet_ink.coffee_mud.core.tactical.TerrainMovement.StepResult;
 /** Moves the acting participant to a legal tile through the shared action resolver. */
 public final class StrideAction implements EncounterAction
 {
-	/** M1 movement preset in feet per Stride. */
-	static final int SPEED_FEET = 25;
-
 	private final GridCoordinate destination;
 
 	/**
@@ -74,14 +71,15 @@ public final class StrideAction implements EncounterAction
 		final GridCoordinate start = occupancy.positionOf(participant).get();
 		final Set<EncounterParticipant> passable = passableAllies(encounter, participant);
 		final int diagonals = participant.getDiagonalCount();
-		final List<GridCoordinate> steps = StridePathfinder.find(occupancy, participant, destination, diagonals, SPEED_FEET,
+		final int speed = participant.getProfile().speedFeet;
+		final List<GridCoordinate> steps = StridePathfinder.find(occupancy, participant, destination, diagonals, speed,
 			passable);
 		if(steps.isEmpty())
 			return unreachable(TerrainMovement.checkStep(occupancy.layout(), start, destination));
 
 		// Check the complete route before committing the endpoint. The resolver records the actual usage.
 		final StridePreview.Result preview = StridePreview.checkRoute(occupancy, participant, steps, diagonals, passable);
-		if(!preview.isAllowed() || (preview.distanceFeet().getAsInt() > SPEED_FEET))
+		if(!preview.isAllowed() || (preview.distanceFeet().getAsInt() > speed))
 			return unreachable(null);
 
 		final ActionOutcome moved = ActionOutcome.completed(false, preview.diagonalsAfterRoute().getAsInt() - diagonals,

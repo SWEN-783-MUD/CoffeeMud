@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.planet_ink.coffee_mud.Areas.interfaces.Area;
 import com.planet_ink.coffee_mud.Combat.*;
+import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Locales.StdRoom;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
@@ -38,7 +39,7 @@ public class EncounterSetupTest extends StdTest
 	{
 		long now;
 		final List<Runnable> tasks=new ArrayList<Runnable>();
-		final EncounterManager manager=new EncounterManager(this,() -> now,(task,delay) -> tasks.add(task))
+		final EncounterManager manager=new EncounterManager(this,() -> now,(task,delay) -> tasks.add(task), sides -> Math.min(10, sides))
 		{
 			@Override public boolean isEnabled() { return true; }
 		};
@@ -65,6 +66,13 @@ public class EncounterSetupTest extends StdTest
 			alice.command("PARTY","CREATE");
 			final String invite=PartyInviteCommandTest.sentId(alice.command("PARTY","INVITE",bob.getMob().Name()));
 			bob.command("PARTY","ACCEPT",invite);
+			final boolean testStealth = !late && !blocked && !tactical;
+			if(testStealth)
+			{
+				bob.getMob().baseCharStats().setStat(CharStats.STAT_DEXTERITY, 24);
+				bob.getMob().recoverCharStats();
+				bob.command("EXPLORE", "AVOID NOTICE");
+			}
 			if(blocked)
 				room.manager.setSetupFinalizer(current -> new EncounterSetup.Result(EncounterSetup.Status.BLOCKED,"Fixture missing provider"));
 			check(room.manager.startEncounter(alice.getMob(),guard),"Opening should register setup");
@@ -92,8 +100,12 @@ public class EncounterSetupTest extends StdTest
 			}
 			check(room.manager.getSetupStatus()==EncounterSetup.Status.READY && encounter.getState()==GeneralEncounter.State.ACTIVE
 				&& encounter.getRound()==1,"Default placeholders should activate round one at the deadline");
-			check(encounter.getCurrentParticipant()==encounter.getParticipants().get(0)
-				&& encounter.getCurrentParticipant().getActionsRemaining()==3,"Placeholder order should start the opener with three actions");
+			final EncounterParticipant expectedFirst = snapshot.get(testStealth ? 2 : 0);
+			check(encounter.getCurrentParticipant()==expectedFirst
+				&& encounter.getCurrentParticipant().getActionsRemaining()==3,"Initiative should start the highest roll, with exact ties retaining enrollment order");
+			check(alice.output().contains("Initiative (Perception)"),"The opener should see their initiative breakdown");
+			if(testStealth)
+				check(bob.output().contains("Initiative (Stealth): 10 + (7) = 17"),"An arriving teammate should roll Stealth");
 			check(!room.manager.finishSetup(encounter),"Repeated finalization must not grant another turn");
 			check(snapshot.size()==encounter.getParticipants().size(),"Finalization must preserve enrollment");
 			check(!encounter.addPendingParticipant(new EncounterParticipant(bob.getMob())),"Active encounters reject late admission");

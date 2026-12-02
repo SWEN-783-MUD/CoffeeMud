@@ -379,7 +379,7 @@ public class PartyEncounterTest extends StdTest
 	{
 		/** Enables this one fixture room without changing the server's encounter settings. */
 		private long setupTime;
-		private final EncounterManager manager = new EncounterManager(this,() -> setupTime,(task,delay) -> { })
+		private final EncounterManager manager = new EncounterManager(this,() -> setupTime,(task,delay) -> { }, sides -> Math.min(10, sides))
 		{
 			// These fixtures explicitly activate after checking pending restrictions.
 			{

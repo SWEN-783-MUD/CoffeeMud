@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntUnaryOperator;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.ParticipantStatus;
@@ -55,6 +56,10 @@ public class GeneralEncounter implements Encounter
 
 	/** Copy-on-write membership keeps lock-free restriction reads safe. */
 	private volatile List<EncounterParticipant> participants;
+	/** Scheduled order is independent of stable roster indices and target selectors. */
+	private List<EncounterParticipant> turnOrder = Collections.emptyList();
+	private final Map<EncounterParticipant, InitiativeRoll> initiative = new HashMap<>();
+	private IntUnaryOperator dice = sides -> CMLib.dice().roll(1, sides, 0);
 	private TacticalRoomLayout roomLayout;
 	private TacticalSight sight;
 	private TacticalMelee melee;
@@ -239,7 +244,7 @@ public class GeneralEncounter implements Encounter
 		final List<Combatant> lastSeen = unconscious.get(observer);
 		if(lastSeen != null)
 			return Optional.of(new TacticalEncounterView(occupancy.layout(), sightModes.getOrDefault(observer, initialSightMode),
-				lastSeen, round, false, null, -1, true, state == State.AWAITING_RESCUE));
+				lastSeen, round, false, null, -1, observer.getProfile().speedFeet, true, state == State.AWAITING_RESCUE));
 
 		if(selectedMode != null)
 			sightModes.put(observer, selectedMode);
@@ -250,7 +255,7 @@ public class GeneralEncounter implements Encounter
 			.filter(entry -> entry.occupiesTile() && participants.get(entry.rosterIndex()) == turn)
 			.findFirst().orElse(null);
 		return Optional.of(new TacticalEncounterView(occupancy.layout(), mode, visible, round, turn != null, visibleTurn,
-			turn == observer ? observer.getActionsRemaining() : -1, false, state == State.AWAITING_RESCUE));
+			turn == observer ? observer.getActionsRemaining() : -1, observer.getProfile().speedFeet, false, state == State.AWAITING_RESCUE));
 	}
 
 	private List<Combatant> visibleCombatants(final EncounterParticipant observer, final SightMode mode,
@@ -283,7 +288,7 @@ public class GeneralEncounter implements Encounter
 			final boolean self = participant == observer;
 			final int hp = status == ParticipantStatus.PRESENT ? Math.max(0, character.curState().getHitPoints()) : 0;
 			visible.add(new Combatant(slot, self, self ? '@' : marker, character.name(viewer), tile, status,
-				hp, character.maxState().getHitPoints()));
+				hp, participant.getProfile().maxHitPoints));
 		}
 		return visible;
 	}
@@ -373,7 +378,7 @@ public class GeneralEncounter implements Encounter
 	 */
 	public synchronized EncounterParticipant getCurrentParticipant()
 	{
-		return ((state==State.ACTIVE)&&(currentParticipantIndex>=0))?participants.get(currentParticipantIndex):null;
+		return ((state==State.ACTIVE)&&(currentParticipantIndex>=0))?turnOrder.get(currentParticipantIndex):null;
 	}
 
 	/**
@@ -389,7 +394,7 @@ public class GeneralEncounter implements Encounter
 			return false;
 		participant.endTurn();
 		currentParticipantIndex++;
-		if(currentParticipantIndex==participants.size())
+		if(currentParticipantIndex==turnOrder.size())
 		{
 			currentParticipantIndex=0;
 			round++;
@@ -479,6 +484,41 @@ public class GeneralEncounter implements Encounter
 		resolvingAction=false;
 	}
 
+	// Managed setup rolls only after admission closes and all placements have succeeded.
+	synchronized boolean activateWithInitiative(final IntUnaryOperator roller)
+	{
+		if(state != State.PENDING)
+			return false;
+
+		dice = Objects.requireNonNull(roller, "roller");
+		recordInitiative(participants);
+		return activate();
+	}
+
+	synchronized InitiativeRoll initiativeOf(final EncounterParticipant participant)
+	{
+		return initiative.get(participant);
+	}
+
+	int rollDie(final int sides)
+	{
+		return dice.applyAsInt(sides);
+	}
+
+	private void recordInitiative(final List<EncounterParticipant> arrivals)
+	{
+		for(final EncounterParticipant participant : arrivals)
+			initiative.put(participant, new InitiativeRoll(participant, dice));
+	}
+
+	private void updateTurnOrder()
+	{
+		final List<EncounterParticipant> order = new ArrayList<>(participants);
+		if(!initiative.isEmpty())
+			order.sort((first, second) -> InitiativeRoll.ORDER.compare(initiative.get(first), initiative.get(second)));
+		turnOrder = order;
+	}
+
 	/**
 	 * Activates the encounter at round one once setup is complete.
 	 *
@@ -489,8 +529,8 @@ public class GeneralEncounter implements Encounter
 		if(state!=State.PENDING)
 			return false;
 		round=1;
-		// Setup supplies the participant order; initiative rolling is separate.
-		currentParticipantIndex=participants.isEmpty()?-1:0;
+		updateTurnOrder();
+		currentParticipantIndex=turnOrder.isEmpty()?-1:0;
 		state=State.ACTIVE;
 		if(getCurrentParticipant()!=null)
 			getCurrentParticipant().beginTurn();
@@ -527,9 +567,8 @@ public class GeneralEncounter implements Encounter
 	/**
 	 * Admits a validated rescue batch and resumes at a new round boundary.
 	 * Existing initiative order, positions and knockout states are preserved. A
-	 * tactical rescue requires legal starting tiles for the entire batch. Equal stub
-	 * initiative places rescuers after existing participants in arrival order;
-	 * TODO MUD-3.3: insert new rolls using the real initiative/tie provider.
+	 * tactical rescue requires legal starting tiles for the entire batch. New
+	 * initiative rolls are inserted without rerolling enrolled participants.
 	 * Only the manager may grant rescue admission/deadline eligibility. This does
 	 * not enable ordinary late joining or create another opening countdown.
 	 * @param rescuers nonempty unique player wrappers accepted by the room owner
@@ -554,7 +593,10 @@ public class GeneralEncounter implements Encounter
 
 		for(final EncounterParticipant existing : participants)
 			existing.endTurn(); // Frozen actions do not carry across a rescue boundary.
+		if(!initiative.isEmpty())
+			recordInitiative(rescuers);
 		participants=Collections.unmodifiableList(copy);
+		updateTurnOrder();
 		round++;
 		currentParticipantIndex=0;
 		state=State.ACTIVE;

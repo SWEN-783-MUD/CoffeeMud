@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.BiConsumer;
 import com.planet_ink.coffee_mud.core.Directions;
 
@@ -49,6 +50,10 @@ public class EncounterManager
 	private final LongSupplier clock;
 	/** Engine scheduling boundary; tests capture callbacks instead of sleeping. */
 	private final BiConsumer<Runnable,Long> scheduler;
+	/** Shared die roller for initiative and encounter actions. */
+	private final IntUnaryOperator dice;
+	/** Supplies the room's profile at admission. Existing participants retain their snapshot. */
+	private Function<MOB, CombatProfile> combatProfiles = CombatProfile::capture;
 	/** Managed setup for the current slot, accessed under this manager's monitor. */
 	private EncounterSetup setup;
 	/** One fixed rescue opportunity; separate from initial joining and ordinary late admission. */
@@ -99,9 +104,37 @@ public class EncounterManager
 	public EncounterManager(final Room room, final LongSupplier clock,
 			final BiConsumer<Runnable,Long> scheduler)
 	{
+		this(room, clock, scheduler, sides -> CMLib.dice().roll(1, sides, 0));
+	}
+
+	/**
+	 * Creates a manager with explicit scheduling and dice sources.
+	 * @param room room whose encounter slot this manager owns
+	 * @param clock monotonic millisecond time source
+	 * @param scheduler scheduler accepting a task and relative milliseconds
+	 * @param dice function returning one roll from 1 through the specified number of sides
+	 */
+	public EncounterManager(final Room room, final LongSupplier clock,
+			final BiConsumer<Runnable,Long> scheduler, final IntUnaryOperator dice)
+	{
 		this.room=Objects.requireNonNull(room,"room");
 		this.clock=Objects.requireNonNull(clock,"clock");
 		this.scheduler=Objects.requireNonNull(scheduler,"scheduler");
+		this.dice=Objects.requireNonNull(dice,"dice");
+	}
+
+	/**
+	 * Defines how this room captures character or authored preset stats at admission.
+	 * @param profiles non-null provider returning a complete profile for each character
+	 */
+	public synchronized void setCombatProfiles(final Function<MOB, CombatProfile> profiles)
+	{
+		combatProfiles = Objects.requireNonNull(profiles, "profiles");
+	}
+
+	private EncounterParticipant participantFor(final MOB mob, final ExplorationContext approach)
+	{
+		return new EncounterParticipant(mob, approach, combatProfiles.apply(mob));
 	}
 
 	/**
@@ -186,7 +219,7 @@ public class EncounterManager
 				return false;
 
 			final List<EncounterParticipant> participants = new ArrayList<EncounterParticipant>();
-			participants.add(new EncounterParticipant(player,parties.explorationContext(player)));
+			participants.add(participantFor(player,parties.explorationContext(player)));
 			addPresentPartyMembers(participants,player,parties,Collections.<MOB>emptySet());
 			addOpeningHostiles(participants, target);
 			return registerPending(participants);
@@ -219,7 +252,7 @@ public class EncounterManager
 		{
 			if((member.location() == room) && room.isInhabitant(member) && !member.amDead()
 			&& !member.amDestroyed() && !rejectedArrivals.contains(member) && enrolled.add(member))
-				participants.add(new EncounterParticipant(member,parties.explorationContext(member)));
+				participants.add(participantFor(member,parties.explorationContext(member)));
 		}
 	}
 
@@ -301,7 +334,7 @@ public class EncounterManager
 				{
 					final MOB player = arrival.player;
 					if(parties.isCurrentArrival(arrival) && !player.amDead())
-						participants.add(new EncounterParticipant(player,arrival.exploration));
+						participants.add(participantFor(player,arrival.exploration));
 					else
 						rejectedArrivals.add(player);
 				}
@@ -366,12 +399,12 @@ public class EncounterManager
 	{
 		if(!hostilePosts.containsKey(target))
 		{
-			participants.add(new EncounterParticipant(target));
+			participants.add(participantFor(target, null));
 			return;
 		}
 		for(final MOB npc : hostilePosts.keySet())
 			if(isAtHostilePost(npc))
-				participants.add(new EncounterParticipant(npc));
+				participants.add(participantFor(npc, null));
 	}
 
 	// Both opening paths capture enemy recovery state before admitting outside teammates.
@@ -575,7 +608,7 @@ public class EncounterManager
 				if(expected.accepts(clock.getAsLong()) && teammates.contains(arrival.player)
 				&& CMLib.parties().isCurrentArrival(arrival) && !arrival.player.amDead()
 				&& !arrival.player.amDestroyed())
-					expected.encounter.addPendingParticipant(new EncounterParticipant(arrival.player,arrival.exploration));
+					expected.encounter.addPendingParticipant(participantFor(arrival.player,arrival.exploration));
 			stopNativeCombat(expected.encounter.getParticipants());
 			return true;
 		});
@@ -585,8 +618,8 @@ public class EncounterManager
 	 * Installs the provider responsible for placement and initiative prerequisites.
 	 * Installation does not retry or reopen setup. After a BLOCKED result, the owner
 	 * must call finishSetup explicitly once the provider is available. The default
-	 * temporary provider permits activation with enrollment order and no tactical
-	 * placement; it does not claim that initiative was rolled.
+	 * provider supplies authored tactical placement when available. The manager
+	 * rolls initiative when a provider reports READY.
 	 * @param finalizer non-null setup prerequisite provider
 	 */
 	public synchronized void setSetupFinalizer(final EncounterSetup.Finalizer finalizer)
@@ -635,7 +668,7 @@ public class EncounterManager
 		setup.record(result);
 		if(result.status==EncounterSetup.Status.READY)
 		{
-			if(!current.activate())
+			if(!current.activateWithInitiative(dice))
 				return false;
 			announceOpening(current);
 			continueTurns(current);
@@ -661,6 +694,12 @@ public class EncounterManager
 			final MOB viewer = participant.getMob();
 			if(viewer.isMonster() || (viewer.location() != room) || !room.isInhabitant(viewer))
 				continue;
+
+			final InitiativeRoll roll = current.initiativeOf(participant);
+			if(roll != null)
+				viewer.tell(CMLib.lang().L("Initiative (@x1): @x2 + (@x3) = @x4.",
+					roll.usedStealth ? CMLib.lang().L("Stealth") : CMLib.lang().L("Perception"),
+					Integer.toString(roll.die), Integer.toString(roll.modifier), Integer.toString(roll.total())));
 
 			if(first == participant)
 				viewer.tell(opening + " " + CMLib.lang().L("It is your turn."));
@@ -1014,7 +1053,7 @@ public class EncounterManager
 				if(eligible.contains(arrival.player) && unique.add(arrival.player)
 				&& arrival.exploration.room==room && arrival.player.location()==room
 				&& room.isInhabitant(arrival.player) && CMLib.parties().isCurrentArrival(arrival))
-					admitted.add(new EncounterParticipant(arrival.player,arrival.exploration));
+					admitted.add(participantFor(arrival.player,arrival.exploration));
 			if(admitted.isEmpty() || !expected.accepts(clock.getAsLong())
 			|| !expected.encounter.resumeWithRescuers(admitted))
 				return false;

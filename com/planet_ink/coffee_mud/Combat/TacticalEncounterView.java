@@ -129,11 +129,12 @@ public final class TacticalEncounterView
 	private final boolean activeTurn;
 	private final Combatant visibleTurn;
 	private final int viewerActions;
+	private final int viewerSpeedFeet;
 	private final boolean viewerUnconscious;
 	private final boolean awaitingRescue;
 
 	TacticalEncounterView(final TacticalLayout layout, final SightMode sightMode, final List<Combatant> combatants,
-						  final int round, final boolean activeTurn, final Combatant visibleTurn, final int viewerActions,
+						  final int round, final boolean activeTurn, final Combatant visibleTurn, final int viewerActions, final int viewerSpeedFeet,
 						  final boolean viewerUnconscious, final boolean awaitingRescue)
 	{
 		this.layout = layout;
@@ -143,6 +144,7 @@ public final class TacticalEncounterView
 		this.activeTurn = activeTurn;
 		this.visibleTurn = visibleTurn;
 		this.viewerActions = viewerActions;
+		this.viewerSpeedFeet = viewerSpeedFeet;
 		this.viewerUnconscious = viewerUnconscious;
 		this.awaitingRescue = awaitingRescue;
 	}
@@ -211,6 +213,12 @@ public final class TacticalEncounterView
 	public Optional<Combatant> visibleTurn()
 	{
 		return Optional.ofNullable(visibleTurn);
+	}
+
+	/** @return the viewer's movement allowance in feet per Stride */
+	public int viewerSpeedFeet()
+	{
+		return viewerSpeedFeet;
 	}
 
 	/** @return the viewer's remaining actions during their active turn */

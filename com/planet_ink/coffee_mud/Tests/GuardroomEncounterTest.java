@@ -695,7 +695,7 @@ public class GuardroomEncounterTest extends StdTest
 	private static final class ScheduledRoom extends StdRoom
 	{
 		private final List<Runnable> tasks = new ArrayList<>();
-		private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> tasks.add(task));
+		private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> tasks.add(task), sides -> Math.min(10, sides));
 
 		/** {@inheritDoc} */
 		@Override
