@@ -1,7 +1,8 @@
 # Rat Mountain Odyssey
 
-The first route runs from the Village Square through the foothills to the
-Footbridge. It uses one shared run for Michael, Kobe, Daniel, and Professor N.
+The route runs from the Village Square through the foothills, across the
+Footbridge, and up to the Summit Approach. It uses one shared run for Michael,
+Kobe, Daniel, and Professor N.
 
 ## Local host
 
@@ -40,11 +41,22 @@ dungeon run and retains the old demo database on disk.
    reach across a friendly bridge tile.
 5. Defeat all three rats, each with 20 HP, to open the north exit to
    the Lower Switchback. The encounter preserves current HP and restores
-   downed victors to 1 HP. A confirmed wipe returns the cast to the Village
-   Square at full HP, restores starter gear and rewards, and resets all
-   three rats.
+   downed victors to 1 HP.
+6. Go north through the Upper Switchback to the High Pass. The west path
+   from the Lower Switchback loops through the Scree Shelf and Stone
+   Windbreak before rejoining the climb.
+7. At the High Pass, use `SURVEY` and `KILL RAT`. The 14-by-10 ledge has
+   two lanes around a basalt outcrop, loose rubble that provides cover,
+   and cliff edges you can't cross. Defeat all five 20 HP rats to open the
+   gate north to the Summit Approach.
 
-The Footbridge layout is authored in `resources/tactical/rat-mountain-footbridge.properties`.
+A confirmed wipe at either fight returns the cast to the Village Square at
+full HP, restores starter gear and reward locations, and resets both
+encounters and gates.
+
+The Footbridge and High Pass layouts are authored in
+`resources/tactical/rat-mountain-footbridge.properties` and
+`resources/tactical/rat-mountain-high-pass.properties`.
 Terrain entries can name an optional glyph color after the terrain profile.
 Siplet uses it for the glyph, while the plain-text map uses the same symbol
 and the terrain name in its legend.

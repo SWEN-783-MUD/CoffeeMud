@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
+import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
@@ -21,7 +22,7 @@ import com.planet_ink.coffee_mud.core.demo.RatMountainHero;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
 
-/** Plays the first Rat Mountain checkpoint through actual player commands. */
+/** Plays both Rat Mountain checkpoints through actual player commands. */
 public class RatMountainTest extends StdTest
 {
 	/** {@inheritDoc} */
@@ -60,6 +61,7 @@ public class RatMountainTest extends StdTest
 			explore(run, michael, kobe, daniel, professor);
 			verifyWipe(run, tasks, daniel, kobe);
 			victory(run, tasks, daniel, michael, kobe, professor);
+			verifyHighPass(run, daniel, michael, kobe, professor);
 			return null;
 		}
 		catch(final AssertionError | Exception failure)
@@ -164,6 +166,9 @@ public class RatMountainTest extends StdTest
 	private void victory(final RatMountain run, final List<Runnable> tasks, final TestPlayer daniel, final TestPlayer michael,
 						 final TestPlayer kobe, final TestPlayer professor)
 	{
+		walk(professor, "WEST");
+		professor.command("SAYTO", "SMITH", "TRAIL");
+		walk(professor, "EAST");
 		walkToBridge(daniel, michael, kobe, professor);
 		daniel.command("KILL", "RAT");
 		final EncounterManager manager = run.footbridge().getEncounterManager();
@@ -202,10 +207,101 @@ public class RatMountainTest extends StdTest
 		manager.continueTurns(encounter);
 		check(manager.getEncounter() == null && run.footbridge().getExitInDir(Directions.NORTH).isOpen(),
 			"Defeating the full group should unlock the real exit");
-		final int hp = daniel.getMob().curState().getHitPoints();
+		for(final TestPlayer player : new TestPlayer[] {daniel, michael, kobe, professor})
+		{
+			final int hp = player.getMob().curState().getHitPoints();
+			walk(player, "NORTH");
+			check(player.getMob().location().displayText().equals("Lower Switchback")
+				&& player.getMob().curState().getHitPoints() == hp, "Players should carry their HP through the bridge gate");
+		}
+	}
+
+	private void verifyHighPass(final RatMountain run, final TestPlayer daniel, final TestPlayer michael,
+								final TestPlayer kobe, final TestPlayer professor)
+	{
+		final int carriedHp = daniel.getMob().curState().getHitPoints();
+		walk(daniel, "WEST", "NORTH", "EAST", "NORTH");
+		walkToPass(michael, kobe, professor);
+		final Room pass = daniel.getMob().location();
+		check(pass.displayText().equals("High Pass") && professor.getMob().location() == pass
+			&& daniel.getMob().curState().getHitPoints() == carriedHp
+			&& professor.getMob().findItem("Trailwarden") != null, "Both climbing paths should reach the pass with HP and gear intact");
+
+		final String survey = daniel.command("SURVEY");
+		check(survey.contains("Basalt outcrop") && survey.contains("Loose rubble") && survey.contains("Summit Approach")
+			&& survey.contains("F7") && survey.contains("E5") && survey.contains("K5") && survey.contains("J4")
+			&& survey.contains("G3") && survey.contains("G10"), "Survey should show the pass terrain, posts and arrivals: " + survey);
+		daniel.command("OPEN", "NORTH");
+		daniel.command("NORTH");
+		check(daniel.getMob().location() == pass && !pass.getExitInDir(Directions.NORTH).isOpen(),
+			"The summit gate should block manual opening and movement");
+
+		final EncounterManager manager = pass.getEncounterManager();
+		final GeneralEncounter first = startPassFight(daniel, manager);
+		first.getParticipants().stream().filter(member -> member.getMob().isMonster()).findFirst().get()
+			.getMob().curState().setHitPoints(0);
+		for(final EncounterParticipant member : first.getParticipants())
+			if(!member.getMob().isMonster())
+				member.getMob().curState().setHitPoints(0);
+		manager.continueTurns(first);
+
+		check(manager.getEncounter() == null && !pass.getExitInDir(Directions.NORTH).isOpen()
+			&& !run.footbridge().getExitInDir(Directions.NORTH).isOpen(), "A pass wipe should reset both gates");
+		for(final EncounterParticipant member : first.getParticipants())
+			if(!member.getMob().isMonster())
+				check(member.getMob().location() == run.village() && member.getMob().curState().getHitPoints() == member.getProfile().maxHitPoints,
+					"The party should restart the climb at the village with full HP");
+		check(professor.getMob().findItem("Trailwarden") == null, "A pass wipe should remove a village reward");
+
+		walkToBridge(daniel, michael, kobe, professor);
+		daniel.command("KILL", "RAT");
+		final EncounterManager bridgeManager = run.footbridge().getEncounterManager();
+		final GeneralEncounter bridge = (GeneralEncounter)bridgeManager.getEncounter();
+		check(bridge != null, "Wiping at the pass should make the bridge encounter available again");
+		for(final EncounterParticipant member : bridge.getParticipants())
+			if(member.getMob().isMonster())
+			{
+				check(member.getMob().curState().getHitPoints() == 20 && !EncounterHealth.isKnockedOut(member.getMob()),
+					"Cleared bridge rats should start the replay at full HP");
+				member.getMob().curState().setHitPoints(0);
+			}
+		check(bridge.getParticipants().size() == 7, "All three bridge rats should return");
+		bridgeManager.continueTurns(bridge);
+		for(final TestPlayer player : new TestPlayer[] {daniel, michael, kobe, professor})
+			walk(player, "NORTH");
+		walkToPass(daniel, michael, kobe, professor);
+
+		final GeneralEncounter retry = startPassFight(daniel, manager);
+		final List<EncounterParticipant> rats = retry.getParticipants().stream()
+			.filter(member -> member.getMob().isMonster()).collect(Collectors.toList());
+		for(final EncounterParticipant rat : rats.subList(0, 4))
+			rat.getMob().curState().setHitPoints(0);
+		manager.continueTurns(retry);
+		check(!pass.getExitInDir(Directions.NORTH).isOpen(), "The summit gate should stay closed with one rat remaining");
+		rats.get(4).getMob().curState().setHitPoints(0);
+		manager.continueTurns(retry);
 		walk(daniel, "NORTH");
-		check(daniel.getMob().location() != run.footbridge() && daniel.getMob().curState().getHitPoints() == hp,
-			"The player should cross the gate and carry their HP forward");
+		check(daniel.getMob().location().displayText().equals("Summit Approach"), "Clearing the pass should unlock the summit approach");
+		walk(daniel, "SOUTH");
+		check(daniel.getMob().location() == pass, "The opened summit gate should allow backtracking");
+	}
+
+	private GeneralEncounter startPassFight(final TestPlayer daniel, final EncounterManager manager)
+	{
+		daniel.command("KILL", "RAT");
+		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
+		check(encounter != null && encounter.getParticipants().size() == 9, "The pass should enroll four heroes and five rats");
+		final List<EncounterParticipant> rats = encounter.getParticipants().stream()
+			.filter(member -> member.getMob().isMonster()).collect(Collectors.toList());
+		check(rats.size() == 5 && rats.stream().allMatch(rat -> rat.getProfile().maxHitPoints == 20
+			&& rat.getMob().curState().getHitPoints() == 20), "The five pass rats should begin at full HP");
+		return encounter;
+	}
+
+	private void walkToPass(final TestPlayer... players)
+	{
+		for(final TestPlayer player : players)
+			walk(player, "NORTH", "NORTH");
 	}
 
 	private void walkToBridge(final TestPlayer... players)

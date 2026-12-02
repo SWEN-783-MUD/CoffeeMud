@@ -14,6 +14,7 @@ import com.planet_ink.coffee_mud.Behaviors.StdBehavior;
 import com.planet_ink.coffee_mud.Combat.CombatProfile;
 import com.planet_ink.coffee_mud.Combat.CombatProfile.WeaponProfile;
 import com.planet_ink.coffee_mud.Combat.EncounterAction;
+import com.planet_ink.coffee_mud.Combat.EncounterEnemySnapshot;
 import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
@@ -33,7 +34,7 @@ import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.interfaces.Environmental;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 
-/** One shared Rat Mountain Odyssey run, from the village to the Footbridge checkpoint. */
+/** One shared Rat Mountain Odyssey run, from the village through the climb. */
 public final class RatMountain implements AutoCloseable
 {
 	/** Internal CoffeeMud area and room-ID prefix. */
@@ -41,7 +42,6 @@ public final class RatMountain implements AutoCloseable
 	/** Properties assigning authored tactical layouts to the demo rooms. */
 	public static final String LAYOUT_ASSIGNMENTS = "tactical/rat-mountain-assignments.properties";
 
-	private static final int FOOTBRIDGE_ROOM = 100;
 	private static final CombatProfile RAT = new CombatProfile(20, 14, 25, 3, 4, 14,
 		new WeaponProfile(5, 3, 1, 4, 0), false);
 
@@ -57,10 +57,9 @@ public final class RatMountain implements AutoCloseable
 	private final RatPackPolicy pack = new RatPackPolicy();
 
 	private final Room village;
-	private final Room footbridge;
+	private final Checkpoint bridge;
+	private final Checkpoint highPass;
 	private final Container cache;
-	private final Map<MOB, GridCoordinate> ratPosts = new LinkedHashMap<>();
-	private volatile boolean bridgeCleared;
 
 	/**
 	 * Builds a demo using CoffeeMud's scheduler and dice.
@@ -101,20 +100,19 @@ public final class RatMountain implements AutoCloseable
 		stream.addItem(cache);
 		restoreCache();
 
-		footbridge = room(FOOTBRIDGE_ROOM, "Footbridge", "A two-lane plank bridge crosses a broad stream. Three rats watch the crossing. SURVEY shows their posts.");
-		final Room switchback = room(101, "Lower Switchback", "The path turns uphill toward the mountain pass.");
-		connect(nearBank, Directions.NORTH, footbridge, Directions.SOUTH);
-		footbridge.rawDoors()[Directions.NORTH] = switchback;
-		footbridge.setRawExit(Directions.NORTH, new BridgeGate());
-		switchback.rawDoors()[Directions.SOUTH] = footbridge;
-		switchback.setRawExit(Directions.SOUTH, new BridgeGate());
+		bridge = new Checkpoint(100, "Footbridge",
+			"A two-lane plank bridge crosses a broad stream. Three rats watch the crossing. SURVEY shows their posts.",
+			"A rat with muddy paws watches the bridge.", "G5", "F2", "F4");
+		connect(nearBank, Directions.NORTH, bridge.room, Directions.SOUTH);
 
-		ratPosts.put(rat(), GridCoordinate.parse("G5"));
-		ratPosts.put(rat(), GridCoordinate.parse("F2"));
-		ratPosts.put(rat(), GridCoordinate.parse("F4"));
-		final EncounterManager manager = footbridge.getEncounterManager();
-		manager.setTacticalHostilePosts(ratPosts);
-		manager.setCombatProfiles(this::profile);
+		final Room upper = buildClimb();
+		highPass = new Checkpoint(110, "High Pass",
+			"A basalt outcrop splits the ledge into two lanes. Five rats hold the pass below the summit gate. SURVEY shows their posts.",
+			"A grey rat watches the trail among the basalt.", "F7", "E5", "K5", "J4", "G3");
+		connect(upper, Directions.NORTH, highPass.room, Directions.SOUTH);
+		final Room summit = room(111, "Summit Approach",
+			"The wind drops. Above the stone steps, a golden rat glints in the sun.");
+		gate(highPass, summit);
 	}
 
 	/** @return the village entrance and reset destination */
@@ -126,7 +124,7 @@ public final class RatMountain implements AutoCloseable
 	/** @return the first encounter room */
 	public Room footbridge()
 	{
-		return footbridge;
+		return bridge.room;
 	}
 
 	/**
@@ -198,9 +196,33 @@ public final class RatMountain implements AutoCloseable
 		return bank;
 	}
 
+	private Room buildClimb()
+	{
+		final Room lower = room(101, "Lower Switchback",
+			"Stone steps climb north. A narrower trail bends west onto a shelf of loose stone.");
+		final Room upper = room(102, "Upper Switchback",
+			"A few golden whiskers are painted on a trail marker pointing north to the High Pass.");
+		final Room shelf = room(103, "Scree Shelf",
+			"Loose shale crunches underfoot. Far below, the Footbridge looks like two pencil lines across the water.");
+		final Room windbreak = room(104, "Stone Windbreak",
+			"Climbers stacked these stones to get out of the wind. Tiny paw prints continue east toward the upper steps.");
+
+		gate(bridge, lower);
+		connect(lower, Directions.NORTH, upper, Directions.SOUTH);
+		connect(lower, Directions.WEST, shelf, Directions.EAST);
+		connect(shelf, Directions.NORTH, windbreak, Directions.SOUTH);
+		connect(windbreak, Directions.EAST, upper, Directions.WEST);
+		return upper;
+	}
+
 	private Room room(final int id, final String name, final String description)
 	{
-		final Room room = new DemoRoom(id == FOOTBRIDGE_ROOM);
+		return room(id, name, description, null);
+	}
+
+	private Room room(final int id, final String name, final String description, final Checkpoint checkpoint)
+	{
+		final Room room = new DemoRoom(checkpoint);
 		room.setArea(area);
 		room.setRoomID(AREA_ID + "#" + id);
 		room.setDisplayText(name);
@@ -219,6 +241,14 @@ public final class RatMountain implements AutoCloseable
 		second.setRawExit(back, CMClass.getExit("Open"));
 	}
 
+	private void gate(final Checkpoint checkpoint, final Room beyond)
+	{
+		checkpoint.room.rawDoors()[Directions.NORTH] = beyond;
+		checkpoint.room.setRawExit(Directions.NORTH, new CheckpointGate(checkpoint));
+		beyond.rawDoors()[Directions.SOUTH] = checkpoint.room;
+		beyond.setRawExit(Directions.SOUTH, new CheckpointGate(checkpoint));
+	}
+
 	private MOB inhabitant(final Room room, final String mobID, final String name, final String display)
 	{
 		final MOB npc = CMClass.getMOB(mobID);
@@ -230,9 +260,9 @@ public final class RatMountain implements AutoCloseable
 		return npc;
 	}
 
-	private MOB rat()
+	private MOB rat(final Room room, final String display)
 	{
-		final MOB rat = inhabitant(footbridge, "Rat", "Rat", "A rat with muddy paws watches the bridge.");
+		final MOB rat = inhabitant(room, "Rat", "Rat", display);
 		rat.setWimpHitPoint(0);
 		rat.baseState().setHitPoints(RAT.maxHitPoints);
 		rat.recoverMaxState();
@@ -314,7 +344,7 @@ public final class RatMountain implements AutoCloseable
 		player.recoverPhyStats();
 	}
 
-	private synchronized CombatProfile profile(final MOB mob)
+	private synchronized CombatProfile playerProfile(final MOB mob)
 	{
 		for(final Map.Entry<RatMountainHero, MOB> assigned : heroes.entrySet())
 		{
@@ -335,7 +365,7 @@ public final class RatMountain implements AutoCloseable
 			return new CombatProfile(hero.hp, hero.armor, hero.speed, hero.perception, hero.stealth,
 				hero.dexterity, weapon, equipment.hasShield);
 		}
-		return ratPosts.containsKey(mob) ? RAT : CombatProfile.capture(mob);
+		return CombatProfile.capture(mob);
 	}
 
 	private synchronized boolean isHero(final MOB mob)
@@ -351,7 +381,9 @@ public final class RatMountain implements AutoCloseable
 
 	private synchronized void resetAfterDefeat()
 	{
-		bridgeCleared = false;
+		// The current manager already restored its own enemies before calling this.
+		bridge.resetIfCleared();
+		highPass.resetIfCleared();
 		for(final Item item : gear)
 			item.destroy();
 		gear.clear();
@@ -369,22 +401,58 @@ public final class RatMountain implements AutoCloseable
 		}
 	}
 
+	private final class Checkpoint
+	{
+		private final Room room;
+		private final String name;
+		private final Map<MOB, GridCoordinate> ratPosts = new LinkedHashMap<>();
+		private final List<EncounterEnemySnapshot> startingRats = new ArrayList<>();
+		private volatile boolean cleared;
+
+		Checkpoint(final int id, final String name, final String description, final String ratDisplay, final String... posts)
+		{
+			this.name = name;
+			room = room(id, name, description, this);
+			for(final String tile : posts)
+			{
+				final MOB enemy = rat(room, ratDisplay);
+				ratPosts.put(enemy, GridCoordinate.parse(tile));
+				startingRats.add(new EncounterEnemySnapshot(enemy));
+			}
+
+			final EncounterManager manager = room.getEncounterManager();
+			manager.setTacticalHostilePosts(ratPosts);
+			manager.setCombatProfiles(mob -> ratPosts.containsKey(mob) ? RAT : playerProfile(mob));
+		}
+
+		void resetIfCleared()
+		{
+			if(!cleared)
+				return;
+			for(final EncounterEnemySnapshot start : startingRats)
+				start.restore();
+			cleared = false;
+		}
+	}
+
 	private final class DemoRoom extends StdRoom
 	{
 		private final EncounterManager manager;
 
-		DemoRoom(final boolean fight)
+		DemoRoom(final Checkpoint checkpoint)
 		{
 			manager = new EncounterManager(this, clock, scheduler, dice)
 			{
-				@Override public boolean isEnabled() { return fight; }
+				@Override public boolean isEnabled() { return checkpoint != null; }
 				@Override protected Room getDefeatEntrance() { return village; }
 				@Override public boolean controlsHealthRecovery(final MOB mob) { return isHero(mob) || super.controlsHealthRecovery(mob); }
 
 				@Override
 				protected boolean permitsOpening(final MOB player, final MOB target)
 				{
-					return isHero(player) && ratPosts.containsKey(target) && !bridgeCleared;
+					// isHero waits for any run reset, so validate the player's room again afterward.
+					return checkpoint != null && isHero(player) && player.location() == checkpoint.room
+						&& checkpoint.ratPosts.containsKey(target) && !checkpoint.cleared;
 				}
 
 				@Override
@@ -396,7 +464,7 @@ public final class RatMountain implements AutoCloseable
 				@Override
 				protected void onVictory(final GeneralEncounter completed)
 				{
-					bridgeCleared = true;
+					checkpoint.cleared = true;
 					super.onVictory(completed);
 					showHappens(CMMsg.MSG_OK_VISUAL, CMLib.lang().L("The trail gate opens to the north."));
 				}
@@ -428,21 +496,28 @@ public final class RatMountain implements AutoCloseable
 		}
 	}
 
-	private final class BridgeGate extends StdExit
+	private static final class CheckpointGate extends StdExit
 	{
+		private final Checkpoint checkpoint;
+
+		CheckpointGate(final Checkpoint checkpoint)
+		{
+			this.checkpoint = checkpoint;
+		}
+
 		@Override public String name() { return CMLib.lang().L("trail gate"); }
 		@Override public String doorName() { return name(); }
 		@Override public boolean hasADoor() { return true; }
-		@Override public boolean isOpen() { return bridgeCleared; }
+		@Override public boolean isOpen() { return checkpoint.cleared; }
 
 		@Override
 		public boolean okMessage(final Environmental source, final CMMsg msg)
 		{
 			// CoffeeMud validates every nearby exit with the same room message.
-			if(!bridgeCleared && (msg.amITarget(this) || msg.tool() == this)
+			if(!isOpen() && (msg.amITarget(this) || msg.tool() == this)
 			&& (msg.targetMinor() == CMMsg.TYP_ENTER || msg.targetMinor() == CMMsg.TYP_OPEN))
 			{
-				msg.source().tell(CMLib.lang().L("The trail gate stays closed until the rats at the bridge are defeated."));
+				msg.source().tell(CMLib.lang().L("The trail gate stays closed until the rats at @x1 are defeated.", checkpoint.name));
 				return false;
 			}
 			return super.okMessage(source, msg);
