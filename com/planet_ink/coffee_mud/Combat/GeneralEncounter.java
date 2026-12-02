@@ -63,6 +63,8 @@ public class GeneralEncounter implements Encounter
 	private TacticalRoomLayout roomLayout;
 	private TacticalSight sight;
 	private TacticalMelee melee;
+	// Initial markers are assigned on admission and retained even when a player is out of sight.
+	private Map<EncounterParticipant, Character> initialMarkers;
 	/** Publishes the complete board to lock-free room and position queries. */
 	private volatile EncounterOccupancy<EncounterParticipant> occupancy;
 	private final SightMode initialSightMode;
@@ -99,11 +101,12 @@ public class GeneralEncounter implements Encounter
 		participants=Collections.unmodifiableList(copy);
 		initialSightMode = Boolean.getBoolean("coffeemud.tacticalLimitedSightByDefault") ? SightMode.LIMITED : SightMode.FULL_BOARD;
 		if(occupancy != null)
-			installTacticalBoard(roomLayout, occupancy);
+			installTacticalBoard(roomLayout, occupancy, false);
 	}
 
 	// Used by managed setup after all starting positions have been validated.
-	synchronized void installTacticalBoard(final TacticalRoomLayout layout, final EncounterOccupancy<EncounterParticipant> placement)
+	synchronized void installTacticalBoard(final TacticalRoomLayout layout, final EncounterOccupancy<EncounterParticipant> placement,
+										   final boolean usePlayerInitials)
 	{
 		if((state != State.PENDING) || (occupancy != null))
 			throw new IllegalStateException("A tactical board can only be installed once during setup.");
@@ -111,7 +114,49 @@ public class GeneralEncounter implements Encounter
 		roomLayout = Objects.requireNonNull(layout, "layout");
 		sight = new TacticalSight(placement.layout());
 		melee = new TacticalMelee(placement.layout());
+		if(usePlayerInitials)
+		{
+			initialMarkers = new HashMap<>();
+			assignInitialMarkers(participants);
+		}
 		occupancy = placement;
+	}
+
+	private void assignInitialMarkers(final List<EncounterParticipant> arrivals)
+	{
+		final StringBuilder available = new StringBuilder(PLAYER_MARKERS);
+		for(final Character assigned : initialMarkers.values())
+		{
+			final int index = available.indexOf(assigned.toString());
+			if(index >= 0)
+				available.deleteCharAt(index);
+		}
+
+		// Give everyone in this batch a chance at their initial before assigning fallbacks.
+		final List<EncounterParticipant> needsFallback = new ArrayList<>();
+		for(final EncounterParticipant participant : arrivals)
+		{
+			final MOB player = participant.getMob();
+			if(!player.isPlayer())
+				continue;
+			final String name = player.name().trim();
+			final int index = name.isEmpty() ? -1 : available.indexOf(String.valueOf(Character.toUpperCase(name.charAt(0))));
+			if(index < 0)
+				needsFallback.add(participant);
+			else
+			{
+				initialMarkers.put(participant, Character.valueOf(available.charAt(index)));
+				available.deleteCharAt(index);
+			}
+		}
+
+		for(final EncounterParticipant participant : needsFallback)
+		{
+			final char marker = (available.length() == 0) ? '+' : available.charAt(0);
+			initialMarkers.put(participant, Character.valueOf(marker));
+			if(available.length() != 0)
+				available.deleteCharAt(0);
+		}
 	}
 
 	static boolean placeAtStart(final EncounterOccupancy<EncounterParticipant> board,
@@ -297,7 +342,11 @@ public class GeneralEncounter implements Encounter
 		{
 			slot++;
 			final MOB character = participant.getMob();
+			final Character assigned = initialMarkers == null ? null : initialMarkers.get(participant);
 			final char marker;
+			if(assigned != null)
+				marker = assigned.charValue();
+			else
 			if(character.isMonster())
 				marker = slot < 36 ? Character.forDigit(slot, 36) : '*';
 			else
@@ -313,8 +362,9 @@ public class GeneralEncounter implements Encounter
 			final ParticipantStatus status = defeated.containsKey(participant) ? ParticipantStatus.DEFEATED
 				: (unconscious.containsKey(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
 			final boolean self = participant == observer;
+			final char displayMarker = (self && assigned == null) ? '@' : marker;
 			final int hp = status == ParticipantStatus.PRESENT ? Math.max(0, character.curState().getHitPoints()) : 0;
-			visible.add(new Combatant(slot, turnOrder.indexOf(participant), self, self ? '@' : marker, character.name(viewer), tile, status,
+			visible.add(new Combatant(slot, turnOrder.indexOf(participant), self, displayMarker, character.name(viewer), tile, status,
 				hp, participant.getProfile().maxHitPoints));
 		}
 		return visible;
@@ -380,6 +430,8 @@ public class GeneralEncounter implements Encounter
 				return false;
 		final List<EncounterParticipant> copy=new ArrayList<EncounterParticipant>(participants);
 		copy.add(participant);
+		if(initialMarkers != null)
+			assignInitialMarkers(Collections.singletonList(participant));
 		participants=Collections.unmodifiableList(copy);
 		return true;
 	}
@@ -631,6 +683,8 @@ public class GeneralEncounter implements Encounter
 			existing.endTurn(); // Frozen actions do not carry across a rescue boundary.
 		if(!initiative.isEmpty())
 			recordInitiative(rescuers);
+		if(initialMarkers != null)
+			assignInitialMarkers(rescuers);
 		participants=Collections.unmodifiableList(copy);
 		updateTurnOrder();
 		round++;

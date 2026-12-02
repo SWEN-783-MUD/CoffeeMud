@@ -438,6 +438,12 @@ public class EncounterManager
 		return true;
 	}
 
+	/** @return whether this room prefers player initials to the default tactical markers */
+	protected boolean usesPlayerInitialMarkers()
+	{
+		return false;
+	}
+
 	private EncounterSetup.Result finalizePlacement(final GeneralEncounter current)
 	{
 		try
@@ -448,7 +454,7 @@ public class EncounterManager
 
 			// Publish the board only once the entire admitted roster has legal tiles.
 			final EncounterOccupancy<EncounterParticipant> placement = placeParticipants(current.getParticipants(), authored);
-			current.installTacticalBoard(authored, placement);
+			current.installTacticalBoard(authored, placement, usesPlayerInitialMarkers());
 			return new EncounterSetup.Result(EncounterSetup.Status.READY, "");
 		}
 		catch(final IllegalStateException error)

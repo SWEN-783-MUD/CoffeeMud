@@ -139,6 +139,11 @@ public final class RatMountain implements AutoCloseable
 	{
 		if(mob.playerStats() == null || heroes.containsKey(hero) || heroes.containsValue(mob))
 			throw new IllegalArgumentException("Each Rat Mountain role needs one unique player.");
+		if(hero.displayName != null)
+		{
+			mob.basePhyStats().setName(hero.displayName);
+			mob.recoverPhyStats();
+		}
 		heroes.put(hero, mob);
 		resetHero(hero, mob);
 	}
@@ -534,6 +539,7 @@ public final class RatMountain implements AutoCloseable
 			manager = new EncounterManager(this, clock, scheduler, dice)
 			{
 				@Override public boolean isEnabled() { return checkpoint != null; }
+				@Override protected boolean usesPlayerInitialMarkers() { return true; }
 				@Override protected Room getDefeatEntrance() { return village; }
 				@Override public boolean controlsHealthRecovery(final MOB mob) { return isHero(mob) || super.controlsHealthRecovery(mob); }
 

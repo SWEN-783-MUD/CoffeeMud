@@ -12,10 +12,12 @@ import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.SightMode;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.CMStrings;
 import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.MiniJSON;
 import com.planet_ink.coffee_mud.core.demo.RatMountain;
@@ -49,15 +51,18 @@ public class RatMountainTest extends StdTest
 				final int index = d20Rolls.getAndIncrement();
 				return index < openingRolls.length ? openingRolls[index] : 19;
 			});
-			TestPlayer michael = new TestPlayer("TrailMichael", run.village());
-			TestPlayer kobe = new TestPlayer("TrailKobe", run.village());
-			TestPlayer daniel = new TestPlayer("TrailDaniel", run.village());
-			TestPlayer professor = new TestPlayer("TrailProfessor", run.village()))
+			TestPlayer michael = new TestPlayer(RatMountainHero.MICHAEL.login, run.village());
+			TestPlayer kobe = new TestPlayer(RatMountainHero.KOBE.login, run.village());
+			TestPlayer daniel = new TestPlayer(RatMountainHero.DANIEL.login, run.village());
+			TestPlayer professor = new TestPlayer(CMStrings.capitalizeAndLower(RatMountainHero.PROFESSOR.login), run.village()))
 		{
 			run.register(michael.getMob(), RatMountainHero.MICHAEL);
 			run.register(kobe.getMob(), RatMountainHero.KOBE);
 			run.register(daniel.getMob(), RatMountainHero.DANIEL);
 			run.register(professor.getMob(), RatMountainHero.PROFESSOR);
+			check(professor.getMob().Name().equalsIgnoreCase("ProfessorN")
+				&& daniel.command("LOOK").contains("Professor N."),
+				"Other players should see Professor N. while the character keeps the ProfessorN login");
 			joinParty(daniel, michael, kobe, professor);
 			explore(run, michael, kobe, daniel, professor);
 			verifyWipe(run, tasks, daniel, kobe);
@@ -136,17 +141,24 @@ public class RatMountainTest extends StdTest
 			"The opening should announce the rolled order before the rat acts: " + opening);
 
 		final String packet = TacticalEncounterText.packetFor(daniel.getMob(), true).get();
-		final String legend = new MiniJSON().parseObject(packet).getCheckedString("details");
+		final MiniJSON.JSONObject map = new MiniJSON().parseObject(packet);
+		final String legend = map.getCheckedString("details");
 		final int first = legend.indexOf("Rat [G5] (#5) | 20/20 HP (acting)");
 		final int next = legend.indexOf("You [G8] | 13/13 HP (next)");
 		check(first >= 0 && next > first, "The browser legend should list the acting rat before the next hero: " + legend);
+		check(legend.contains("M  Michael [") && legend.contains("K  Kobe [")
+			&& legend.contains("D  You [G8]") && legend.contains("P  Professor N. ["),
+			"The browser legend should use each hero's initial and the Professor's display name: " + legend);
+		final Object[] rows = map.getCheckedJSONObject("board").getCheckedArray("rows");
+		check(((String)rows[7]).charAt(6) == 'D', "The viewer's own tile should use D in the browser");
 
 		tasks.get(0).run();
 		final EncounterParticipant mage = encounter.getCurrentParticipant();
 		check(mage.getMob() == daniel.getMob() && mage.getProfile().weapon.reachFeet == 10
 			&& mage.getProfile().weapon.damageBonus == 1, "Admission should preserve the equipped staff upgrade");
 		final String after = daniel.command("TACTICALMAP");
-		check(after.contains("(#5) | 20/20 HP (acted)") && after.contains("HP (acting)"),
+		check(after.contains("(#5) | 20/20 HP (acted)") && after.contains("D  You [G8] | 13/13 HP (acting)")
+			&& after.contains("P  Professor N. ["),
 			"The text legend should mark the rat's completed turn and the current actor: " + after);
 
 		for(final EncounterParticipant member : encounter.getParticipants())
@@ -172,10 +184,31 @@ public class RatMountainTest extends StdTest
 		professor.command("SAYTO", "SMITH", "TRAIL");
 		walk(professor, "EAST");
 		walkToBridge(daniel, michael, kobe, professor);
+
+		// Two players want D, while Michael's test name claims A before fallbacks.
+		michael.getMob().basePhyStats().setName("Alec");
+		michael.getMob().recoverPhyStats();
+		kobe.getMob().basePhyStats().setName("Dorian");
+		kobe.getMob().recoverPhyStats();
 		daniel.command("KILL", "RAT");
 		final EncounterManager manager = run.footbridge().getEncounterManager();
 		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
 		check(encounter != null, "The reset should allow a new encounter");
+		for(final MOB viewer : Arrays.asList(daniel.getMob(), professor.getMob()))
+		{
+			final Map<String, Character> byName = encounter.tacticalView(viewer, SightMode.FULL_BOARD).get()
+				.combatants().stream().filter(actor -> Character.isUpperCase(actor.marker()))
+				.collect(Collectors.toMap(actor -> actor.name(), actor -> Character.valueOf(actor.marker())));
+			check(byName.size() == 4 && Character.valueOf('A').equals(byName.get("Alec"))
+				&& Character.valueOf('P').equals(byName.get("Professor N."))
+				&& Character.valueOf('D').equals(byName.get("Daniel"))
+				&& Character.valueOf('B').equals(byName.get("Dorian")),
+				"Both players should see D for Daniel and an unused B for Dorian: " + byName);
+		}
+		michael.getMob().basePhyStats().setName(null);
+		michael.getMob().recoverPhyStats();
+		kobe.getMob().basePhyStats().setName(null);
+		kobe.getMob().recoverPhyStats();
 		final List<EncounterParticipant> rats = encounter.getParticipants().stream()
 			.filter(member -> member.getMob().isMonster()).collect(Collectors.toList());
 		check(rats.size() == 3 && rats.stream().allMatch(rat -> rat.getProfile().maxHitPoints == 20

@@ -42,6 +42,8 @@ campaign map, command reference, and a link that opens the game in a new tab.
    `STRIDE`, `STRIKE` with the target ID, and `ENDTURN`.
    The combat legend lists visible characters in initiative order and marks
    who is acting, who goes next, and whose turn has passed this round.
+   The heroes use M, K, D, and P on the grid. Your own legend entry says
+   "You." Professor N. signs in as `ProfessorN`.
 4. Keep an ally within two legal steps to discourage the rats from
    converging on you. Professor N can `RAISESHIELD`. Daniel's staff can
    reach across a friendly bridge tile.
