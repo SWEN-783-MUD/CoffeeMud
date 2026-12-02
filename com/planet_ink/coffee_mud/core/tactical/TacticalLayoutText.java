@@ -126,19 +126,23 @@ public final class TacticalLayoutText
 										   final int cellWidth, final int rowWidth, final Set<GridEdge> doorways, final List<String> lines)
 	{
 		final StringBuilder line = new StringBuilder();
-		append(line, ' ', rowWidth + 1);
-		boolean previous = false;
+		append(line, ' ', rowWidth + 2);
+		char previous = ' ';
 		for(int column = 0; column < layout.width(); column++)
 		{
 			final char edge = edgeSymbol(layout, doorways, GridEdge.at(column, row, Axis.HORIZONTAL), '-');
-			line.append((previous || edge != ' ') ? '+' : ' ');
-			append(line, edge, cellWidth);
-			previous = edge != ' ';
+			if(column > 0)
+				line.append((previous == '-') && (edge == '-') ? '-' : ' ');
+
+			// Connect adjacent wall segments and align each doorway with its tile label.
+			line.append(edge);
+			append(line, edge == '-' ? '-' : ' ', cellWidth - 1);
+			previous = edge;
 		}
-		line.append(previous ? '+' : ' ');
-		final String walls = withoutTrailingSpaces(line);
-		if(!walls.isEmpty())
-			lines.add(walls);
+
+		final String edges = withoutTrailingSpaces(line);
+		if(!edges.isEmpty())
+			lines.add(edges);
 	}
 
 	private static char edgeSymbol(final TacticalLayout layout, final Set<GridEdge> doorways,

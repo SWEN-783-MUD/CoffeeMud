@@ -13,6 +13,24 @@ window.TacticalPanel = (() => {
 			win.mxp.closeFrame(frameName);
 	}
 
+	function updateMap(map, text) {
+		const lines = text.split("\n");
+		const rows = document.createDocumentFragment();
+		for (const [index, line] of lines.entries()) {
+			const row = document.createElement("span");
+			row.style.display = "block";
+
+			// An edge belongs between tile rows and needs very little vertical space.
+			if (/^ +[-=][ -=]*$/.test(line))
+				row.style.lineHeight = "0.35";
+			else if (!line)
+				row.style.minHeight = "1.35em";
+			row.textContent = index < lines.length - 1 ? line + "\n" : line;
+			rows.appendChild(row);
+		}
+		map.replaceChildren(rows);
+	}
+
 	function draw(win, text) {
 		const stacked = window.innerWidth < 900;
 		const align = stacked ? "TOP" : "RIGHT";
@@ -46,7 +64,7 @@ window.TacticalPanel = (() => {
 
 		const map = panel.querySelector(".tactical-map");
 		if (map.textContent !== text)
-			map.textContent = text;
+			updateMap(map, text);
 	}
 
 	window.gmcpPackages.push({

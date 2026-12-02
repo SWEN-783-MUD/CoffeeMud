@@ -1,6 +1,7 @@
 package com.planet_ink.coffee_mud.Tests;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
@@ -64,7 +65,7 @@ public class TacticalLayoutTest extends StdTest
 			.tile(table, GridTerrain.LOW_OBSTACLE).wall(partition).wall(northWall).build();
 
 		final List<String> map = TacticalLayoutText.render(layout);
-		check(map.equals(Arrays.asList("   A B C", "  +-+", "1  .|. .", "2  . # .", "3  T . .")),
+		check(map.equals(Arrays.asList("   A B C", "   -", "1  .|. .", "2  . # .", "3  T . .")),
 			"Guardroom map should render the north wall, shared partition, pillar, and table at their coordinates. Got " + map);
 		final String mapLabel = "" + map.get(0).charAt(5) + map.get(3).charAt(0);
 		check(GridCoordinate.parse(mapLabel).equals(pillar), "The rendered pillar label should resolve to its authored tile.");
@@ -75,6 +76,13 @@ public class TacticalLayoutTest extends StdTest
 		final GridTerrain low = layout.terrainAt(table).get();
 		check(low.blocksMovement() && !low.blocksSight() && !low.blocksMelee(),
 			"A low obstacle blocks movement without obstructing sight or melee.");
+
+		final TacticalLayout continuousWall = builder.wall(GridEdge.at(1, 0, Axis.HORIZONTAL)).build();
+		final GridEdge doorway = GridEdge.at(2, 0, Axis.HORIZONTAL);
+		final List<String> edges = TacticalLayoutText.renderWithMarkers(continuousWall, Collections.emptyMap(),
+			Collections.singleton(doorway));
+		check(edges.get(1).equals("   --- ="),
+			"Adjacent walls should connect and the doorway should sit separately under its column. Got " + edges);
 	}
 
 	private static void checkIrregularShapeAndSnapshots()
