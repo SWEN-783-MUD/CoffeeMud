@@ -149,7 +149,8 @@ public class CMLib
 		ABLECOMP(AbilityComponents.class),
 		GALACTIC(GalacticMap.class),
 		CITY(CityMap.class),
-		WORLDHUNT(WorldHuntLibrary.class)
+		WORLDHUNT(WorldHuntLibrary.class),
+		PFMATH(PFMathLibrary.class)
 		;
 
 		public final Class<?> ancestor;
@@ -462,6 +463,12 @@ public class CMLib
 		return (CombatLibrary)l().libraries[Library.COMBAT.ordinal()];
 	}
 
+	/**
+	 * Returns a reference to this threads Pathfinder math library.
+	 * @see com.planet_ink.coffee_mud.Libraries.interfaces.PFMathLibrary
+	 * @return a reference to this threads Pathfinder math library.
+	 */
+	public static final PFMathLibrary pfMath() { return (PFMathLibrary)l().libraries[Library.PFMATH.ordinal()];}
 	/**
 	 * Returns a reference to this threads help file library.
 	 * @see com.planet_ink.coffee_mud.Libraries.interfaces.HelpLibrary
