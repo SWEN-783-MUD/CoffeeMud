@@ -39,9 +39,11 @@ public class PFMath extends StdLibrary implements PFMathLibrary {
      *
      */
     @Override
-    public int combatDamage(int damageRoll, int modifier,
+    public int combatDamage(int damageRoll, ArrayList<Integer> modifiers,
                             DamageType type, Map<DamageType,Float> IWR) {
-        int totalDamage = damageRoll + modifier;
+        int totalDamage = damageRoll;
+        for(int modifier : modifiers)
+            totalDamage += modifier;
         if (IWR.containsKey(type)) totalDamage *= IWR.get(type);
 
         return totalDamage;
@@ -55,9 +57,11 @@ public class PFMath extends StdLibrary implements PFMathLibrary {
      * 12/2/2026 - DA
      */
     @Override
-    public DegreeOfSuccess successResolver(int roll, int modifier, int check) {
+    public DegreeOfSuccess successResolver(int roll, ArrayList<Integer> modifiers, int check) {
         int degree;
-        int total = roll + modifier;
+        int total = roll;
+        for(int modifier : modifiers)
+            total += modifier;
         if(total - check >= 10)
             degree = 3;
         else if(total - check >= 0)
