@@ -21,6 +21,9 @@ To restart an existing build from your own terminal, use
 This keeps the original ports and passwords. Each restart begins a fresh
 dungeon run and retains the old demo database on disk.
 
+Open `/siplet/rat-mountain-guide.html` on the same Siplet host for the
+campaign map, command reference, and a link that opens the game in a new tab.
+
 ## Explore and fight
 
 1. Form a party at the Village Square. The smithy is west and the schoolhouse
