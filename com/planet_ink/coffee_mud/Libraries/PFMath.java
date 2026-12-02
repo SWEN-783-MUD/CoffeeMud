@@ -21,33 +21,35 @@ public class PFMath extends StdLibrary implements PFMathLibrary {
         return outcome;
     }
 
-    @Override
-    public int gridDistance() {
-        return 0;
-    }
 
     @Override
     public int combatDamage() {
         return 0;
     }
 
+    /**
+     * TODO: There are spells and abilities that can affect degrees of success
+     * While they are outside of milestone 1, it might be necessary to adjust this
+     * in the future to account for them
+     *
+     * 12/2/2026 - DA
+     */
     @Override
-    public DegreeOfSuccess successResolver(int roll, int check, boolean critSuccess, boolean critFail) {
+    public DegreeOfSuccess successResolver(int roll, int modifier, int check) {
         int degree;
-        if(roll - check >= 10)
+        int total = roll + modifier;
+        if(total - check >= 10)
             degree = 3;
-        else if(roll - check >= 0)
+        else if(total - check >= 0)
             degree = 2;
-        else if(roll - check > -10)
+        else if(total - check > -10)
             degree = 1;
         else
             degree = 0;
 
-        if (critSuccess && degree < 3)
-            degree += 1;
-        if (critFail && degree > 0)
-            degree -= 1;
-
+        //Apply natural 20 and natural 1 rule
+        if(roll == 20) degree++;
+        else if (roll == 1) degree--;
 
         return DegreeOfSuccess.values()[degree];
     }
