@@ -2,6 +2,7 @@
 window.TacticalPanel = (() => {
 	const frameName = "TACTICAL_ENCOUNTER";
 	const views = new WeakMap();
+	const rendered = new WeakMap();
 
 	function frame(win) {
 		return win.mxp.getFrameMap()[frameName];
@@ -13,7 +14,7 @@ window.TacticalPanel = (() => {
 			win.mxp.closeFrame(frameName);
 	}
 
-	function updateMap(map, text) {
+	function updateTextMap(map, text) {
 		const lines = text.split("\n");
 		const rows = document.createDocumentFragment();
 		for (const [index, line] of lines.entries()) {
@@ -31,7 +32,68 @@ window.TacticalPanel = (() => {
 		map.replaceChildren(rows);
 	}
 
-	function draw(win, text) {
+	function drawBoard(board) {
+		const grid = document.createElement("div");
+		grid.className = "tactical-grid";
+		grid.style.gridTemplateColumns = "var(--axis) repeat(" + board.columns.length + ", var(--tile))";
+		grid.style.gridTemplateRows = "var(--axis) repeat(" + board.rows.length + ", var(--tile))";
+		grid.appendChild(document.createElement("span"));
+
+		function cell(label, className) {
+			const item = document.createElement("span");
+			item.textContent = label;
+			item.className = className;
+			grid.appendChild(item);
+			return item;
+		}
+
+		for (const label of board.columns)
+			cell(label, "tactical-coordinate");
+		for (const [row, tiles] of board.rows.entries()) {
+			cell(row + 1, "tactical-coordinate");
+			for (const [column, marker] of Array.from(tiles).entries()) {
+				const tile = cell(marker, marker === " " ? "" : "tactical-tile");
+				if (marker !== " ")
+					tile.title = board.columns[column] + (row + 1);
+			}
+		}
+
+		for (const [kind, edges] of [["wall", board.walls], ["door", board.doors]]) {
+			for (const [column, row, vertical] of edges) {
+				const edge = document.createElement("span");
+				const axis = vertical ? "vertical" : "horizontal";
+				edge.className = "tactical-edge " + axis + " " + kind;
+				edge.dataset.edge = axis + ":" + column + ":" + row;
+				edge.style.left = "calc(var(--axis) + var(--tile) * " + Number(column) + ")";
+				edge.style.top = "calc(var(--axis) + var(--tile) * " + Number(row) + ")";
+				edge.setAttribute("aria-hidden", "true");
+				grid.appendChild(edge);
+			}
+		}
+		return grid;
+	}
+
+	function renderMap(map, message) {
+		if (rendered.get(map) === message)
+			return;
+		rendered.set(map, message);
+
+		if (!message.board) {
+			const plain = document.createElement("pre");
+			plain.className = "tactical-text-map";
+			updateTextMap(plain, message.text);
+			map.replaceChildren(plain);
+			return;
+		}
+
+		const heading = document.createElement("pre");
+		heading.textContent = message.heading;
+		const details = document.createElement("pre");
+		details.textContent = message.legend + "\n\n" + message.details;
+		map.replaceChildren(heading, drawBoard(message.board), details);
+	}
+
+	function draw(win, message) {
 		const stacked = window.innerWidth < 900;
 		const align = stacked ? "TOP" : "RIGHT";
 		let panel = frame(win);
@@ -56,15 +118,12 @@ window.TacticalPanel = (() => {
 			content.setAttribute("aria-label", "Tactical map");
 			content.removeAttribute("aria-live");
 
-			const map = document.createElement("pre");
-			map.className = "tactical-map";
-			map.style.cssText = "margin:0;padding:0.65em;white-space:pre;font:inherit;font-family:monospace;line-height:1.35;";
+			const map = document.createElement("div");
+			map.className = "tactical-display tactical-map";
 			content.appendChild(map);
 		}
 
-		const map = panel.querySelector(".tactical-map");
-		if (map.textContent !== text)
-			updateMap(map, text);
+		renderMap(panel.querySelector(".tactical-map"), message);
 	}
 
 	window.gmcpPackages.push({
@@ -75,9 +134,27 @@ window.TacticalPanel = (() => {
 			if (message && message.active === false)
 				clear(win);
 			else if (message && message.active === true && typeof message.text === "string") {
-				views.set(win, message.text);
-				draw(win, message.text);
+				views.set(win, message);
+				draw(win, message);
 			}
+		}
+	});
+
+	window.gmcpPackages.push({
+		name: "TacticalBoard",
+		lname: "tacticalboard.",
+		version: "1",
+		survey(win, message) {
+			if (!message || !message.board)
+				return;
+			win.flushWindow();
+			const scroll = win.isAtBottom(-10);
+			const map = document.createElement("div");
+			map.className = "tactical-display tactical-survey";
+			renderMap(map, message);
+			win.flushNode(map, message.board.rows.length + 3 + message.details.split("\n").length);
+			if (scroll)
+				win.scrollToBottom(win.window, 0);
 		}
 	});
 

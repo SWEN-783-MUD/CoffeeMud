@@ -283,12 +283,16 @@ above it on a narrow one. Use the usual command input for `TACTICALMAP`,
 sight mode changes, and `STRIDE`. The panel closes when the character
 leaves the encounter or the connection closes.
 
-Siplet advertises `Tactical 1` during GMCP negotiation. The server sends
-`Tactical.Snapshot` with `active: true` and the viewer's map in `text`,
-or `active: false` to clear the panel. Updates go out on the session
-heartbeat when that viewer's snapshot changes. Each connection starts
-with its own snapshot. The panel and `TACTICALMAP` use the same server
-view and formatter, so other clients can continue using the text command.
+Siplet advertises `Tactical 1` and `TacticalBoard 1` during GMCP negotiation.
+`Tactical.Snapshot` sends the viewer's map in `text` and uses `active: false`
+to clear the panel. It sends updates on the session heartbeat when the
+view changes.
+
+Clients that advertise `TacticalBoard 1` also receive the tile symbols and
+the exact wall and visible doorway edges. `SURVEY` sends the same board
+format through `TacticalBoard.Survey`, which Siplet displays in the feed.
+Both views draw walls along the shared edges of square tiles. Plain-text
+clients use the same viewer-permitted state in their text maps.
 
 ## Identify participants from the tactical map
 

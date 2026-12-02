@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
+import com.planet_ink.coffee_mud.core.MiniJSON.JSONObject;
 import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
 
 /** A plain text view of authored terrain, suitable for fixtures and map previews. */
@@ -64,6 +65,50 @@ public final class TacticalLayoutText
 	}
 
 	/**
+	 * Exports the same permitted tiles and markers with edges at exact grid vertices.
+	 * @param layout the room layout
+	 * @param markers the visible markers keyed by their tiles
+	 * @param doorways the visible doorway edges
+	 * @return the board data for a client that draws the shared tile edges
+	 */
+	public static JSONObject board(final TacticalLayout layout, final Map<GridCoordinate, Character> markers,
+								  final Set<GridEdge> doorways)
+	{
+		final String[] columns = new String[layout.width()];
+		for(int col = 0; col < columns.length; col++)
+			columns[col] = GridCoordinate.columnLabel(col);
+
+		final String[] rows = new String[layout.height()];
+		for(int row = 0; row < rows.length; row++)
+		{
+			final StringBuilder tiles = new StringBuilder(layout.width());
+			for(int col = 0; col < layout.width(); col++)
+				tiles.append(tileSymbol(layout, markers, GridCoordinate.at(col, row), TacticalLayoutText::defaultSymbol));
+			rows[row] = tiles.toString();
+		}
+
+		final JSONObject board = new JSONObject();
+		board.put("columns", columns);
+		board.put("rows", rows);
+		board.put("walls", edgeVertices(layout.walls()));
+		board.put("doors", edgeVertices(doorways));
+		return board;
+	}
+
+	private static Object[] edgeVertices(final Set<GridEdge> edges)
+	{
+		return edges.stream().map(edge -> new Object[] {Integer.valueOf(edge.column()), Integer.valueOf(edge.row()),
+			Boolean.valueOf(edge.axis() == Axis.VERTICAL)}).toArray();
+	}
+
+	private static char tileSymbol(final TacticalLayout layout, final Map<GridCoordinate, Character> markers,
+								  final GridCoordinate tile, final Function<GridTerrain, Character> symbol)
+	{
+		return layout.terrainAt(tile).map(terrain -> markers.getOrDefault(tile, symbol.apply(terrain)))
+			.orElse(Character.valueOf(' ')).charValue();
+	}
+
+	/**
 	 * Draws a north-up map with symbols supplied by the caller. Missing squares
 	 * are blank and walls use horizontal and vertical edge marks.
 	 * @param layout the room layout to draw
@@ -109,8 +154,7 @@ public final class TacticalLayoutText
 			{
 				line.append(edgeSymbol(layout, doorways, GridEdge.at(column, row, Axis.VERTICAL), '|'));
 				final GridCoordinate tile = GridCoordinate.at(column, row);
-				line.append(layout.terrainAt(tile).map(terrain -> markers.getOrDefault(tile, symbol.apply(terrain)))
-					.orElse(Character.valueOf(' ')).charValue());
+				line.append(tileSymbol(layout, markers, tile, symbol));
 				append(line, ' ', cellWidth - 1);
 			}
 

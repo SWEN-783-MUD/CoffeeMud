@@ -16,6 +16,7 @@ import com.planet_ink.coffee_mud.Libraries.interfaces.CMFlagLibrary;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.CMStrings;
 import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.party.ExplorationContext;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
@@ -45,6 +46,21 @@ public final class TacticalEncounterText
 
 		final String text = snapshot.text();
 		return text.isEmpty() ? Optional.empty() : Optional.of(text);
+	}
+
+	/**
+	 * Serializes the viewer's current map for a GMCP client.
+	 * @param viewer the character viewing the encounter
+	 * @param includeBoard whether the client requested square tile geometry
+	 * @return the active map payload, or empty after the view becomes invalid
+	 */
+	public static Optional<String> packetFor(final MOB viewer, final boolean includeBoard)
+	{
+		final Snapshot snapshot = snapshotFor(viewer, null);
+		if(snapshot == null)
+			return Optional.empty();
+		final String packet = snapshot.display().packet(includeBoard);
+		return snapshot.isCurrent() ? Optional.of(packet) : Optional.empty();
 	}
 
 	/**
@@ -113,10 +129,81 @@ public final class TacticalEncounterText
 
 		String text()
 		{
-			final String text = render(view, view.viewerUnconscious() ? new Doorways() : observeDoorways(encounter.roomLayout(), room, viewer));
+			final String text = display().text();
 
 			// A room change or encounter completion can invalidate a view during rendering.
 			return isCurrent() ? text : "";
+		}
+
+		private Display display()
+		{
+			return render(view, view.viewerUnconscious() ? new Doorways() : observeDoorways(encounter.roomLayout(), room, viewer));
+		}
+	}
+
+	/** Holds the same permitted content for the plain text map and the browser grid. */
+	public static final class Display
+	{
+		private final TacticalLayout layout;
+		private final Map<GridCoordinate, Character> markers;
+		private final Set<GridEdge> doors;
+		private final String heading;
+		private final String details;
+
+		private Display(final TacticalLayout layout, final Map<GridCoordinate, Character> markers,
+						final Set<GridEdge> doors, final String heading, final String details)
+		{
+			this.layout = layout;
+			this.markers = markers;
+			this.doors = doors;
+			this.heading = heading;
+			this.details = details;
+		}
+
+		/** @return the plain text map with CoffeeMud line endings */
+		public String text()
+		{
+			final StringBuilder out = new StringBuilder(heading);
+			appendTerrain(out, TacticalLayoutText.renderWithMarkers(layout, markers, doors));
+			return out.append(details).toString().trim();
+		}
+
+		/**
+		 * Serializes the map while retaining the text required by older clients.
+		 * @param includeBoard whether to include tile and edge data
+		 * @return the JSON object for the GMCP event
+		 */
+		public String packet(final boolean includeBoard)
+		{
+			final StringBuilder packet = new StringBuilder("{\"active\":true,\"text\":");
+			appendWireText(packet, text());
+			if(includeBoard)
+			{
+				packet.append(",\"heading\":");
+				appendWireText(packet, heading.trim());
+				packet.append(",\"details\":");
+				appendWireText(packet, details.trim());
+				packet.append(",\"legend\":");
+				appendWireText(packet, CMLib.lang().L(". Floor   T Low obstacle   # Solid obstacle   \u2501 Wall   = Doorway"));
+				packet.append(",\"board\":").append(TacticalLayoutText.board(layout, markers, doors));
+			}
+			return packet.append('}').toString();
+		}
+
+		private static void appendWireText(final StringBuilder packet, final String value)
+		{
+			final String text = CMStrings.removeColors(value).replace("\n\r", "\n");
+			packet.append('"');
+			// GMCP carries ASCII. Escape UTF-16 code units to preserve player text.
+			for(int i = 0; i < text.length(); i++)
+			{
+				final char c = text.charAt(i);
+				if((c < ' ') || (c > '~') || (c == '"') || (c == '\\'))
+					packet.append("\\u").append(Integer.toHexString(c | 0x10000).substring(1));
+				else
+					packet.append(c);
+			}
+			packet.append('"');
 		}
 	}
 
@@ -137,9 +224,9 @@ public final class TacticalEncounterText
 	 * @param viewer exploring character
 	 * @param room current room
 	 * @param authored authored geometry
-	 * @return survey text using CoffeeMud line endings
+	 * @return the permitted survey for the player's client
 	 */
-	public static String surveyFor(final MOB viewer, final Room room, final TacticalRoomLayout authored)
+	public static Display surveyFor(final MOB viewer, final Room room, final TacticalRoomLayout authored)
 	{
 		final Doorways doorways = observeDoorways(authored, room, viewer);
 		final Map<GridCoordinate, Character> posts = new HashMap<>();
@@ -156,9 +243,7 @@ public final class TacticalEncounterText
 			}
 		}
 
-		final StringBuilder out = new StringBuilder(CMLib.lang().L("^HTactical survey^N\n\r"));
-		appendTerrain(out, TacticalLayoutText.renderWithMarkers(authored.layout(), posts, doorways.edges));
-		out.append(doorways.labels);
+		final StringBuilder out = new StringBuilder(doorways.labels);
 		if(enemies.length() > 0)
 			out.append(CMLib.lang().L("\n\r^HVisible enemies at their posts^N\n\r")).append(enemies);
 
@@ -173,7 +258,7 @@ public final class TacticalEncounterText
 				starts.toString()));
 		else
 			out.append(CMLib.lang().L("\n\rPossible starts here: @x1", starts.toString()));
-		return out.toString().trim();
+		return new Display(authored.layout(), posts, doorways.edges, CMLib.lang().L("^HTactical survey^N\n\r"), out.toString());
 	}
 
 	private static final class Doorways
@@ -215,7 +300,7 @@ public final class TacticalEncounterText
 		return doorways;
 	}
 
-	private static String render(final TacticalEncounterView view, final Doorways doorways)
+	private static Display render(final TacticalEncounterView view, final Doorways doorways)
 	{
 		final Map<GridCoordinate, Character> markers = new HashMap<>();
 		final StringBuilder roster = new StringBuilder();
@@ -245,17 +330,17 @@ public final class TacticalEncounterText
 			roster.append("\n\r");
 		}
 
-		final StringBuilder out = new StringBuilder(CMLib.lang().L("^HTactical map^N\n\r"));
-		out.append(view.sightMode() == SightMode.LIMITED ? CMLib.lang().L("Sight: Limited") : CMLib.lang().L("Sight: Full Board"))
+		final StringBuilder heading = new StringBuilder(CMLib.lang().L("^HTactical map^N\n\r"));
+		heading.append(view.sightMode() == SightMode.LIMITED ? CMLib.lang().L("Sight: Limited") : CMLib.lang().L("Sight: Full Board"))
 			.append("\n\r");
 
 		if(view.viewerUnconscious())
 		{
-			out.append(CMLib.lang().L("Unconscious | Last visible map\n\r"));
-			out.append(view.awaitingRescue() ? CMLib.lang().L("Waiting for rescue.\n\r")
+			heading.append(CMLib.lang().L("Unconscious | Last visible map\n\r"));
+			heading.append(view.awaitingRescue() ? CMLib.lang().L("Waiting for rescue.\n\r")
 				: CMLib.lang().L("Waiting for the fight to end.\n\r"));
 		}
-		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers, doorways.edges));
+		final StringBuilder out = new StringBuilder();
 		if(doorways.labels.length() > 0)
 			out.append(doorways.labels).append("\n\r");
 		out.append(roster);
@@ -270,7 +355,7 @@ public final class TacticalEncounterText
 				out.append(CMLib.lang().L("\n\rRound @x1 | Turn: @x2", round,
 					view.visibleTurn().map(Combatant::name).orElseGet(() -> CMLib.lang().L("Unseen participant"))));
 		}
-		return out.toString().trim();
+		return new Display(view.layout(), markers, doorways.edges, heading.toString(), out.toString());
 	}
 
 	private static void appendTerrain(final StringBuilder out, final List<String> lines)

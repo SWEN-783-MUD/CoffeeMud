@@ -3,6 +3,7 @@ package com.planet_ink.coffee_mud.Tests;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -420,13 +421,20 @@ public class GuardroomEncounterTest extends StdTest
 		final String plain = CMStrings.removeColors(expectedMap).replace("\n\r", "\n").replace("\r\n", "\n").trim();
 		check(Boolean.TRUE.equals(browser.get("active")) && plain.equals(browser.get("text")),
 			"The browser snapshot must match the viewer's text map: " + browser);
+		final MiniJSON.JSONObject board = (MiniJSON.JSONObject)browser.get("board");
+		check(board != null && ((Object[])board.get("columns")).length == 5
+			&& ((Object[])board.get("rows")).length == 4
+			&& (((Object[])board.get("doors")).length > 0) == plain.contains("\nDoorways\n"),
+			"The browser should get the same guardroom bounds and visible doorway edges");
 	}
 
 	private static MiniJSON.JSONObject browserSnapshot(final TestPlayer viewer)
 	{
 		final Session session = viewer.getMob().session();
 		session.setClientTelnetMode(Session.TELNET_GMCP, true);
-		final Map<String, Double> packages = Collections.singletonMap("tactical", Double.valueOf(1));
+		final Map<String, Double> packages = new HashMap<>();
+		packages.put("tactical", Double.valueOf(1));
+		packages.put("tacticalboard", Double.valueOf(1));
 		final byte[] response = CMLib.protocol().processGmcp(session, "tactical.snapshot", packages, Collections.emptyMap());
 		check(response != null && response.length > 5 && response[0] == (byte)Session.TELNET_IAC
 			&& response[1] == (byte)Session.TELNET_SB && response[2] == (byte)Session.TELNET_GMCP

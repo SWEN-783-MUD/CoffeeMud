@@ -4,8 +4,11 @@ import java.util.List;
 
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterText.Display;
 import com.planet_ink.coffee_mud.Common.interfaces.Climate;
+import com.planet_ink.coffee_mud.Common.interfaces.Session;
 import com.planet_ink.coffee_mud.Libraries.interfaces.CMFlagLibrary;
+import com.planet_ink.coffee_mud.Libraries.interfaces.ProtocolLibrary.InProto;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
@@ -68,9 +71,14 @@ public class Survey extends StdCommand
 			return false;
 		}
 
-		final String view = TacticalEncounterText.surveyFor(mob, room, authored);
+		final Display view = TacticalEncounterText.surveyFor(mob, room, authored);
 		if((mob.location() == room) && room.isInhabitant(mob))
-			mob.tell(view);
+		{
+			final Session session = mob.session();
+			if((session == null) || !session.isInlineAllowed(InProto.GMCP, "tacticalboard.survey", 1)
+			|| !session.sendInlineCommand(InProto.GMCP, "tacticalboard.survey", view.packet(true)))
+				mob.tell(view.text());
+		}
 		return false;
 	}
 

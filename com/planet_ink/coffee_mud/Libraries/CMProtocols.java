@@ -2089,25 +2089,9 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 			return null;
 
 		final MOB viewer = session.mob();
-		final String view = ((viewer != null) && (viewer.session() == session))
-			? TacticalEncounterText.textFor(viewer, null).orElse(null) : null;
-		if(view == null)
-			return "tactical.snapshot {\"active\":false}";
-
-		final String text = CMStrings.removeColors(view).replace("\n\r", "\n");
-		final StringBuilder packet = new StringBuilder("tactical.snapshot {\"active\":true,\"text\":\"");
-
-		// GMCP uses an ASCII wire format. Escape UTF-16 code units without losing player text.
-		for(int i = 0; i < text.length(); i++)
-		{
-			final char c = text.charAt(i);
-			if((c < ' ') || (c > '~') || (c == '"') || (c == '\\'))
-				packet.append("\\u").append(Integer.toHexString(c | 0x10000).substring(1));
-			else
-				packet.append(c);
-		}
-
-		return packet.append("\"}").toString();
+		final String packet = ((viewer != null) && (viewer.session() == session))
+			? TacticalEncounterText.packetFor(viewer, supportables.containsKey("tacticalboard")).orElse(null) : null;
+		return "tactical.snapshot " + (packet == null ? "{\"active\":false}" : packet);
 	}
 
 	protected String processGmcpStr(final Session session, final String jsonData,
