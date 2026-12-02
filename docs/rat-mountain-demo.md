@@ -13,6 +13,9 @@ with passwords keyed by `Michael`, `Kobe`, `Daniel`, and `ProfessorN`. The
 launcher otherwise generates passwords in the local run directory. Press
 Ctrl+C in the host terminal to stop it.
 
+The local launcher exempts `127.0.0.1` from CoffeeMud's connection throttling
+so you can open and reconnect Siplet windows for all four heroes.
+
 To restart an existing build from your own terminal, use
 `python tools/run_rat_mountain.py --reuse-runtime <runtime-path>`.
 This keeps the original ports and passwords. Each restart begins a fresh

@@ -17,6 +17,13 @@ sys.path.insert(0, str(REPO / "tests"))
 from run_tests import compile_sources, java_tool, prepare_runtime
 
 
+def allow_loopback_connections(config):
+    """Let a local playtester open and reconnect all four Siplet sessions."""
+    setting = "WHITELISTIPSCONN=127[.]0[.]0[.]1"
+    config, replaced = re.subn(r"^WHITELISTIPSCONN=.*$", setting, config, flags=re.MULTILINE)
+    return config if replaced else config.rstrip() + "\n" + setting + "\n"
+
+
 def free_port():
     """Ask Windows or Linux for a loopback port."""
     with socket.socket() as listener:
@@ -31,7 +38,7 @@ def configure(runtime, mud_port, web_port):
     source = re.sub(r"^PORT=.*$", f"PORT={mud_port}", source, flags=re.MULTILINE)
     source = re.sub(r"^MUD_NAME=.*$", "MUD_NAME=Rat Mountain Odyssey", source, flags=re.MULTILINE)
     source = re.sub(r"^RUNWEBSERVERS=.*$", "RUNWEBSERVERS=pub", source, flags=re.MULTILINE)
-    ini.write_text(source, encoding="utf-8")
+    ini.write_text(allow_loopback_connections(source), encoding="utf-8")
 
     pub = runtime / "web/pub.ini"
     source = re.sub(r"^PORT=.*$", f"PORT={web_port}", pub.read_text(encoding="utf-8"), flags=re.MULTILINE)
@@ -88,7 +95,7 @@ def reuse_runtime(runtime, accounts):
     shutil.copyfile(REPO / "guides/database/fakedb.schema", db / "fakedb.schema")
     config = re.sub(r"^DBSERVICE=.*$", f"DBSERVICE=jdbc:fakedb:resources/{db.name}", config, flags=re.MULTILINE)
     config = re.sub(r"^LOGNAME=.*$", f"LOGNAME={db.name}", config, flags=re.MULTILINE)
-    ini.write_text(config, encoding="utf-8")
+    ini.write_text(allow_loopback_connections(config), encoding="utf-8")
 
     # Ignore readiness and shutdown markers left by the previous process.
     for name in ("ready.flag", "shutdown.flag"):
