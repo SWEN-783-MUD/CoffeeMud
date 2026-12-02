@@ -42,7 +42,7 @@ public final class RatMountain implements AutoCloseable
 	public static final String LAYOUT_ASSIGNMENTS = "tactical/rat-mountain-assignments.properties";
 
 	private static final int FOOTBRIDGE_ROOM = 100;
-	private static final CombatProfile RAT = new CombatProfile(5, 14, 25, 3, 4, 14,
+	private static final CombatProfile RAT = new CombatProfile(20, 14, 25, 3, 4, 14,
 		new WeaponProfile(5, 3, 1, 4, 0), false);
 
 	private final Area area;
@@ -101,7 +101,7 @@ public final class RatMountain implements AutoCloseable
 		stream.addItem(cache);
 		restoreCache();
 
-		footbridge = room(FOOTBRIDGE_ROOM, "Footbridge", "A two-lane plank bridge crosses a broad stream. Rats watch the crossing. SURVEY shows their posts.");
+		footbridge = room(FOOTBRIDGE_ROOM, "Footbridge", "A two-lane plank bridge crosses a broad stream. Three rats watch the crossing. SURVEY shows their posts.");
 		final Room switchback = room(101, "Lower Switchback", "The path turns uphill toward the mountain pass.");
 		connect(nearBank, Directions.NORTH, footbridge, Directions.SOUTH);
 		footbridge.rawDoors()[Directions.NORTH] = switchback;
@@ -111,6 +111,7 @@ public final class RatMountain implements AutoCloseable
 
 		ratPosts.put(rat(), GridCoordinate.parse("G5"));
 		ratPosts.put(rat(), GridCoordinate.parse("F2"));
+		ratPosts.put(rat(), GridCoordinate.parse("F4"));
 		final EncounterManager manager = footbridge.getEncounterManager();
 		manager.setTacticalHostilePosts(ratPosts);
 		manager.setCombatProfiles(this::profile);

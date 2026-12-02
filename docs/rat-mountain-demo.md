@@ -36,10 +36,11 @@ dungeon run and retains the old demo database on disk.
 4. Keep an ally within two legal steps to discourage the rats from
    converging on you. Professor N can `RAISESHIELD`. Daniel's staff can
    reach across a friendly bridge tile.
-5. Defeat both rats to open the north exit to the Lower Switchback.
-   The encounter preserves current HP and restores downed victors to
-   1 HP. A confirmed wipe returns the cast to the Village Square at
-   full HP, restores starter gear and rewards, and resets both rats.
+5. Defeat all three rats, each with 20 HP, to open the north exit to
+   the Lower Switchback. The encounter preserves current HP and restores
+   downed victors to 1 HP. A confirmed wipe returns the cast to the Village
+   Square at full HP, restores starter gear and rewards, and resets all
+   three rats.
 
 The Footbridge layout is authored in `resources/tactical/rat-mountain-footbridge.properties`.
 Terrain entries can name an optional glyph color after the terrain profile.

@@ -3,6 +3,7 @@ package com.planet_ink.coffee_mud.Tests;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
@@ -97,7 +98,8 @@ public class RatMountainTest extends StdTest
 
 		final String survey = daniel.command("SURVEY");
 		check(survey.contains("River water") && survey.contains("Bridge planks") && survey.contains("G5")
-			&& survey.contains("F2") && survey.contains("G8"), "Survey should show terrain, rat posts and arrival tiles: " + survey);
+			&& survey.contains("F2") && survey.contains("F4") && survey.contains("G8"),
+			"Survey should show terrain, all three rat posts and arrival tiles: " + survey);
 		final Object colors = TacticalLayoutText.board(CMLib.tacticalRooms().layoutFor(run.footbridge()).get().layout(),
 			java.util.Collections.emptyMap(), java.util.Collections.emptySet()).get("colors");
 		check(colors instanceof Map<?, ?> && "blue".equals(((Map<?, ?>)colors).get("~")),
@@ -112,8 +114,8 @@ public class RatMountainTest extends StdTest
 		final EncounterManager manager = run.footbridge().getEncounterManager();
 		daniel.command("KILL", "RAT");
 		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
-		check(encounter != null && encounter.getRound() == 1 && encounter.getParticipants().size() == 6,
-			"The opening should enroll four heroes and both posted rats");
+		check(encounter != null && encounter.getRound() == 1 && encounter.getParticipants().size() == 7,
+			"The opening should enroll four heroes and three posted rats");
 		final EncounterParticipant mage = encounter.getCurrentParticipant();
 		check(mage.getMob() == daniel.getMob() && mage.getProfile().weapon.reachFeet == 10
 			&& mage.getProfile().weapon.damageBonus == 1, "Admission should preserve the equipped staff upgrade");
@@ -142,14 +144,15 @@ public class RatMountainTest extends StdTest
 		final EncounterManager manager = run.footbridge().getEncounterManager();
 		final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
 		check(encounter != null, "The reset should allow a new encounter");
-		final List<EncounterParticipant> members = encounter.getParticipants();
-		final EncounterParticipant near = members.get(4);
-		final EncounterParticipant far = members.get(5);
-		check(near.getMob().curState().getHitPoints() == 5 && far.getMob().curState().getHitPoints() == 5,
-			"Both rats should return at full HP");
+		final List<EncounterParticipant> rats = encounter.getParticipants().stream()
+			.filter(member -> member.getMob().isMonster()).collect(Collectors.toList());
+		check(rats.size() == 3 && rats.stream().allMatch(rat -> rat.getProfile().maxHitPoints == 20
+			&& rat.getMob().curState().getHitPoints() == 20), "All three rats should return at 20 HP");
+
+		final EncounterParticipant near = rats.get(0);
 
 		check(daniel.command("STRIDE", "G7").contains("Stride to G7"), "The Mage should be able to step onto the near bank");
-		check(daniel.command("STRIKE", "#5").contains("You strike") && near.getMob().curState().getHitPoints() == 2,
+		check(daniel.command("STRIKE", "#5").contains("You strike") && near.getMob().curState().getHitPoints() == 17,
 			"The Mage should be able to Strike the near rat at 10 feet");
 		final int scheduled = tasks.size();
 		check(daniel.command("STRIDE", "K7").contains("Stride to K7"), "The Mage should be able to split off on the bank");
@@ -164,10 +167,13 @@ public class RatMountainTest extends StdTest
 			&& michael.getMob().curState().getHitPoints() == 15 && professor.getMob().curState().getHitPoints() == 18,
 			"The rat should pursue the isolated Mage even with other heroes closer");
 
-		near.getMob().curState().setHitPoints(0);
-		manager.continueTurns(encounter);
-		check(!run.footbridge().getExitInDir(Directions.NORTH).isOpen(), "One remaining rat should keep the gate closed");
-		far.getMob().curState().setHitPoints(0);
+		for(final EncounterParticipant rat : rats.subList(0, 2))
+		{
+			rat.getMob().curState().setHitPoints(0);
+			manager.continueTurns(encounter);
+			check(!run.footbridge().getExitInDir(Directions.NORTH).isOpen(), "Any surviving rat should keep the gate closed");
+		}
+		rats.get(2).getMob().curState().setHitPoints(0);
 		manager.continueTurns(encounter);
 		check(manager.getEncounter() == null && run.footbridge().getExitInDir(Directions.NORTH).isOpen(),
 			"Defeating the full group should unlock the real exit");
