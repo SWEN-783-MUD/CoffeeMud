@@ -752,7 +752,7 @@ public class EncounterManager
 	{
 		if(setup!=null && setup.encounter==current)
 			return finishSetup(current);
-		if((current==null) || (encounter!=current) || !current.activate())
+		if((current==null) || (encounter!=current) || !current.activateWithDice(dice))
 			return false;
 		continueTurns(current);
 		return true;

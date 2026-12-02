@@ -183,7 +183,7 @@ public class EncounterRescueTest extends StdTest
 		boolean holdReports;
 		final List<Runnable> tasks=new ArrayList<Runnable>();
 		final List<Long> delays=new ArrayList<Long>();
-		final EncounterManager owner=new EncounterManager(this,() -> now,(task,delay) -> { tasks.add(task); delays.add(delay); })
+		final EncounterManager owner=new EncounterManager(this,() -> now,(task,delay) -> { tasks.add(task); delays.add(delay); }, sides -> sides == 20 ? 19 : 1)
 		{
 			/** @return deterministic world-entrance stand-in */
 			@Override protected Room getDefeatEntrance() { return destination; }

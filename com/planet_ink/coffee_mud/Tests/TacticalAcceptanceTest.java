@@ -51,7 +51,15 @@ public class TacticalAcceptanceTest extends StdTest
 		final String suffix = UUID.randomUUID().toString().substring(0, 8);
 		final Area area = CMClass.getAreaType("StdArea");
 		area.setName("Acceptance" + suffix);
-		final Room room = CMClass.getLocale("StdRoom");
+		final Room room = new com.planet_ink.coffee_mud.Locales.StdRoom()
+		{
+			private final int[] attackRolls = {11, 16, 20};
+			private int attackRoll;
+			private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> { },
+				sides -> sides == 20 ? attackRolls[attackRoll++ % attackRolls.length] : 1);
+
+			@Override public EncounterManager getEncounterManager() { return owner; }
+		};
 		room.setArea(area);
 		room.setRoomID(area.Name() + "#1");
 
@@ -306,7 +314,7 @@ public class TacticalAcceptanceTest extends StdTest
 		secondGuard.basePhyStats().setDisposition(0);
 		secondGuard.recoverPhyStats();
 		final TacticalRoomLayout authored = TacticalRoomLayout.parse(
-			"terrain=.....\narrivals=A1 B1\nnpcs=D1 E1");
+			"terrain=...../.....\nwalls=C1:D1\narrivals=A1 B1\nnpcs=D1 E1");
 		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
 		final EncounterParticipant attacker = new EncounterParticipant(alice.getMob());
 		final EncounterParticipant ally = new EncounterParticipant(bob.getMob());
@@ -326,6 +334,15 @@ public class TacticalAcceptanceTest extends StdTest
 				&& choices.contains("Guard [#4] at E1") && attacker.getActionsRemaining() == 3
 				&& firstGuard.curState().getHitPoints() == 2 && secondGuard.curState().getHitPoints() == 1,
 				"An ambiguous Strike should offer both stable IDs without spending an action or damaging either guard");
+
+			check(alice.command("STRIKE", "#4").contains("out of Strike reach") && attacker.getActionsRemaining() == 3,
+				"A visible but distant target should report reach and preserve the action");
+			check(occupancy.relocate(attacker, GridCoordinate.parse("A1"), GridCoordinate.parse("C1")),
+				"The fixture should place the attacker beside the wall");
+			check(alice.command("STRIKE", "#3").contains("Terrain blocks your Strike") && attacker.getAttackCount() == 0,
+				"A wall should block a Strike at melee distance");
+			check(occupancy.relocate(attacker, GridCoordinate.parse("C1"), GridCoordinate.parse("D2")),
+				"The fixture should place the attacker in reach of both guards");
 
 			secondGuard.basePhyStats().setDisposition(PhyStats.IS_INVISIBLE);
 			secondGuard.recoverPhyStats();

@@ -4,52 +4,38 @@ import java.util.List;
 import java.util.Objects;
 import java.util.StringJoiner;
 
+import com.planet_ink.coffee_mud.Combat.MeleeStrikeRules.Degree;
+import com.planet_ink.coffee_mud.Combat.MeleeStrikeRules.Result;
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
 
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.TacticalMelee;
 
-/**
- * One-action prototype melee Strike against an enrolled opposing participant.
- * The shared resolver owns actor/turn checks, action debit, attack counting and
- * exhaustion advancement, just as it does for EndTurnAction. This action owns
- * target checks and HP effects, with explicit temporary position/damage rules.
- * Prototype sides are players versus NPCs, allowing this same action to serve
- * the NPC policy. Native attacks, death, XP, loot and victory are not triggered here.
- */
+/** One-action melee Strike against an enrolled opponent, resolved independently of native combat. */
 public final class StrikeAction implements EncounterAction
 {
 	/** Exact target identity, captured before submission rather than looked up again. */
 	private final MOB target;
-	/** Replaceable tactical/math boundary, currently fixed prototype rules. */
-	private final StrikeRulesStubs rules;
 	private final String targetSelector;
+	/** Committed roll used to report effects in postUse. */
+	private Result result;
 
 	/**
-	 * Captures a target using the default prototype position and damage rules.
+	 * Captures a target for an NPC or another encounter action caller.
 	 * @param target intended opponent; null is rejected during validation
 	 */
 	public StrikeAction(final MOB target)
 	{
-		this(target,new StrikeRulesStubs());
+		this(target, "");
 	}
 
-	/**
-	 * Captures dependencies for isolated provider-contract tests.
-	 * @param target intended opponent identity
-	 * @param rules non-null tactical/math boundary
-	 */
-	public StrikeAction(final MOB target, final StrikeRulesStubs rules)
+	private StrikeAction(final MOB target, final String targetSelector)
 	{
-		this(target, rules, "");
-	}
-
-	private StrikeAction(final MOB target, final StrikeRulesStubs rules, final String targetSelector)
-	{
-		this.target=target;
-		this.targetSelector=targetSelector;
-		this.rules=Objects.requireNonNull(rules,"rules");
+		this.target = target;
+		this.targetSelector = targetSelector;
 	}
 
 	/**
@@ -101,7 +87,7 @@ public final class StrikeAction implements EncounterAction
 				if(target == null)
 					return unavailable();
 				chosen = new StrikeAction(encounter.getParticipants().get(target.rosterIndex()).getMob(),
-					new StrikeRulesStubs(), target.selector());
+					target.selector());
 				return chosen.validate(encounter, actor);
 			}
 
@@ -120,7 +106,7 @@ public final class StrikeAction implements EncounterAction
 					continue;
 
 				final StrikeAction strike = new StrikeAction(candidate);
-				if(!strike.validate(encounter, actor).isValid())
+				if(!strike.validateTarget(encounter, actor).isValid())
 					continue;
 
 				count++;
@@ -129,7 +115,7 @@ public final class StrikeAction implements EncounterAction
 			}
 
 			if(count == 1)
-				return ValidationResult.valid();
+				return chosen.validate(encounter, actor);
 			if(count > 1)
 				return ValidationResult.rejected(ValidationResult.Code.REJECTED,
 					CMLib.lang().L("Multiple targets match. Use STRIKE with a target ID. @x1", choices.toString()));
@@ -172,7 +158,7 @@ public final class StrikeAction implements EncounterAction
 	}
 
 	/**
-	 * Validates target identity, enrollment, room presence, sight and prototype reach.
+	 * Validates target eligibility, weapon reach and terrain before resources are spent.
 	 * Prototype sides are players versus NPCs: teammates and other NPCs cannot be
 	 * struck by their own side. Replace this rule when explicit encounter factions
 	 * are available. Knocked-out targets cannot be struck again before outcome recovery.
@@ -181,6 +167,22 @@ public final class StrikeAction implements EncounterAction
 	 * @return target-specific verdict without effects or resource spending
 	 */
 	@Override public ValidationResult validate(final GeneralEncounter encounter, final EncounterParticipant participant)
+	{
+		final ValidationResult targetResult = validateTarget(encounter, participant);
+		if(!targetResult.isValid() || !encounter.tacticalLayout().isPresent())
+			return targetResult;
+
+		final EncounterParticipant defender = targetParticipant(encounter);
+		final GridCoordinate from = encounter.positionOf(participant).orElse(null);
+		final GridCoordinate to = encounter.positionOf(defender).orElse(null);
+		if(from == null || to == null || MeleeStrikeRules.distanceFeet(from, to) > participant.getProfile().weapon.reachFeet)
+			return reject("Your target is out of Strike reach.");
+
+		return encounter.meleeTerrain(participant, defender).filter(TacticalMelee.Result::hasOpenPath).isPresent()
+			? ValidationResult.valid() : reject("Terrain blocks your Strike.");
+	}
+
+	ValidationResult validateTarget(final GeneralEncounter encounter, final EncounterParticipant participant)
 	{
 		final MOB attacker = participant.getMob();
 		final Room room = attacker.location();
@@ -194,13 +196,11 @@ public final class StrikeAction implements EncounterAction
 			return reject("That target is already down or unavailable.");
 		if(!attacker.mayPhysicallyAttack(target))
 			return reject("You cannot attack that target.");
-		if(!rules.isWithinReach(participant,defender))
-			return reject("Your target is out of Strike reach.");
 		return ValidationResult.valid();
 	}
 
 	/**
-	 * Applies prototype damage once under the resolver's encounter lock.
+	 * Rolls and applies damage once under the resolver's encounter lock.
 	 * HP is clamped at zero. Post-use reports the hit and records any knockout
 	 * before the manager skips downed turns and checks victory.
 	 * Native postDamage/postDeath are intentionally not used: their automatic
@@ -211,15 +211,16 @@ public final class StrikeAction implements EncounterAction
 	 */
 	@Override public ActionOutcome execute(final GeneralEncounter encounter, final EncounterParticipant participant)
 	{
-		final int damage=rules.getDamage(participant,targetParticipant(encounter));
-		if(damage<0)
-			return rejectOutcome("Strike damage cannot be negative.");
-		target.curState().setHitPoints(Math.max(0,target.curState().getHitPoints()-damage));
+		final EncounterParticipant defender = targetParticipant(encounter);
+		final int armor = defender.getProfile().armorClass;
+		result = MeleeStrikeRules.roll(participant.getProfile().weapon, participant.getAttackCount(), armor, encounter::rollDie);
+		if(result.hit())
+			target.curState().setHitPoints(Math.max(0, target.curState().getHitPoints() - result.damage));
 		return ActionOutcome.completed(true,0);
 	}
 
 	/**
-	 * Announces the accepted prototype hit after resource usage has committed.
+	 * Announces the result after resource usage has committed.
 	 * A lethal hit is reported before its knockout, while the victim can still see.
 	 * @param encounter encounter whose enrolled players receive feedback
 	 * @param participant attacker whose action just executed
@@ -229,7 +230,7 @@ public final class StrikeAction implements EncounterAction
 	{
 		try
 		{
-			announceHit(encounter, participant);
+			announceResult(encounter, participant);
 		}
 		finally
 		{
@@ -237,7 +238,7 @@ public final class StrikeAction implements EncounterAction
 		}
 	}
 
-	private void announceHit(final GeneralEncounter encounter, final EncounterParticipant participant)
+	private void announceResult(final GeneralEncounter encounter, final EncounterParticipant participant)
 	{
 		final MOB attacker = participant.getMob();
 		final Room room = attacker.location();
@@ -253,37 +254,50 @@ public final class StrikeAction implements EncounterAction
 
 			final boolean seesAttacker = encounter.canObserve(member, participant);
 			final boolean seesTarget = encounter.canObserve(member, defender);
-			final String feedback = hitFeedback(viewer, attacker, seesAttacker, seesTarget);
+			final String feedback = resultFeedback(viewer, attacker, seesAttacker, seesTarget);
 			if(!feedback.isEmpty())
 				viewer.tell(feedback);
 		}
 	}
 
-	private String hitFeedback(final MOB viewer, final MOB attacker, final boolean seesAttacker, final boolean seesTarget)
+	private String resultFeedback(final MOB viewer, final MOB attacker, final boolean seesAttacker, final boolean seesTarget)
 	{
+		if(!seesAttacker && !seesTarget)
+			return "";
+
+		final String attackerName = seesAttacker ? attacker.name(viewer) : CMLib.lang().L("An unseen attacker");
+		final String targetName = seesTarget ? target.name(viewer) : CMLib.lang().L("an unseen target");
+		final boolean hit = result.hit();
+		final String message;
 		if(viewer == attacker)
 		{
+			final String name = seesTarget && !targetSelector.isEmpty() ? targetName + " [" + targetSelector + "]" : targetName;
+			message = hit ? CMLib.lang().L("You strike @x1.", name) : CMLib.lang().L("You miss @x1.", name);
 			if(!seesTarget)
-				return CMLib.lang().L("You strike an unseen target.");
-			if(!targetSelector.isEmpty())
-				return CMLib.lang().L("You strike @x1 [@x2].", target.name(viewer), targetSelector);
-			return CMLib.lang().L("You strike @x1.", target.name(viewer));
+				return message;
+
+			return message + " " + CMLib.lang().L("d20 @x1, total @x2 vs AC @x3. @x4",
+				Integer.toString(result.die), Integer.toString(result.total), Integer.toString(result.armorClass), resultSummary()).trim();
 		}
 
 		if(viewer == target)
 		{
-			final String hp = Integer.toString(target.curState().getHitPoints());
-			return seesAttacker ? CMLib.lang().L("@x1 strikes you. Your HP: @x2.", attacker.name(viewer), hp)
-				: CMLib.lang().L("An unseen attacker strikes you. Your HP: @x1.", hp);
+			message = hit ? CMLib.lang().L("@x1 strikes you. Your HP: @x2.", attackerName,
+				Integer.toString(target.curState().getHitPoints())) : CMLib.lang().L("@x1 misses you.", attackerName);
+			return (message + " " + resultSummary()).trim();
 		}
 
-		if(seesAttacker && seesTarget)
-			return CMLib.lang().L("@x1 strikes @x2.", attacker.name(viewer), target.name(viewer));
-		if(seesAttacker)
-			return CMLib.lang().L("@x1 strikes an unseen target.", attacker.name(viewer));
-		if(seesTarget)
-			return CMLib.lang().L("An unseen attacker strikes @x1.", target.name(viewer));
-		return "";
+		return hit ? CMLib.lang().L("@x1 strikes @x2.", attackerName, targetName)
+			: CMLib.lang().L("@x1 misses @x2.", attackerName, targetName);
+	}
+
+	private String resultSummary()
+	{
+		if(result.degree == Degree.CRITICAL_HIT)
+			return CMLib.lang().L("Critical hit for @x1 damage.", Integer.toString(result.damage));
+		if(result.degree == Degree.CRITICAL_MISS)
+			return CMLib.lang().L("Critical miss.");
+		return result.hit() ? CMLib.lang().L("@x1 damage.", Integer.toString(result.damage)) : "";
 	}
 
 	/**
@@ -295,12 +309,4 @@ public final class StrikeAction implements EncounterAction
 		return ValidationResult.rejected(ValidationResult.Code.REJECTED,CMLib.lang().L(reason));
 	}
 
-	/**
-	 * @param reason invalid math feedback
-	 * @return failed outcome without HP effects
-	 */
-	private ActionOutcome rejectOutcome(final String reason)
-	{
-		return ActionOutcome.rejected(reject(reason));
-	}
 }

@@ -127,7 +127,7 @@ public class EncounterDefeatTest extends StdTest
 		Room destination;
 		Runnable onResolveEntrance=() -> { };
 		final List<Runnable> tasks=new ArrayList<Runnable>();
-		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> tasks.add(task))
+		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> tasks.add(task), sides -> sides == 20 ? 19 : 1)
 		{
 			/** @return test entrance, including null for a configuration failure */
 			@Override protected Room getDefeatEntrance()

@@ -519,6 +519,15 @@ public class GeneralEncounter implements Encounter
 		turnOrder = order;
 	}
 
+	// Low-level owners supply their own turn order but use the same action dice.
+	synchronized boolean activateWithDice(final IntUnaryOperator roller)
+	{
+		if(state != State.PENDING)
+			return false;
+		dice = Objects.requireNonNull(roller, "roller");
+		return activate();
+	}
+
 	/**
 	 * Activates the encounter at round one once setup is complete.
 	 *

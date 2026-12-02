@@ -34,7 +34,7 @@ public class EncounterStrikeTest extends StdTest
 		final Area area=CMClass.getAreaType("StdArea");
 		final Room room=new com.planet_ink.coffee_mud.Locales.StdRoom()
 		{
-			private final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> { });
+			private final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> { }, sides -> sides == 20 ? 19 : 1);
 			@Override public EncounterManager getEncounterManager() { return owner; }
 		};
 		final Room hall=CMClass.getLocale("StdRoom");
@@ -66,12 +66,6 @@ public class EncounterStrikeTest extends StdTest
 			hall.bringMobHere(rat,false);
 			check(!CMLib.encounters().submit(alice.getMob(),new StrikeAction(rat)).isSuccessful(),"Displaced target must be rejected");
 			room.bringMobHere(rat,false);
-			final StrikeRulesStubs unreachable=new StrikeRulesStubs()
-			{
-				@Override public boolean isWithinReach(final EncounterParticipant actor, final EncounterParticipant target) { return false; }
-			};
-			check(!CMLib.encounters().submit(alice.getMob(),new StrikeAction(rat,unreachable)).isSuccessful(),"Future position provider rejection must prevent effects");
-			check(first.getActionsRemaining()==3 && first.getAttackCount()==0 && rat.curState().getHitPoints()==4,"Rejected position must preserve HP and budget");
 			check(manager.awaitRescue(encounter),"Fixture should pause");
 			check(alice.command("STRIKE","test rat").contains("paused") && rat.curState().getHitPoints()==4,"Pause must reject strikes");
 			check(manager.resumeEncounter(encounter),"Fixture should resume");
@@ -86,18 +80,20 @@ public class EncounterStrikeTest extends StdTest
 			}
 			check(rat.curState().getHitPoints()==3 && first.getActionsRemaining()==2 && first.getAttackCount()==1,"One strike must deal one damage and record one attack/action");
 			check(alice.command("STRIKE","test rat").contains("You strike test rat."),"Registered command should announce the hit");
-			alice.command("STRIKE","test rat");
-			check(rat.curState().getHitPoints()==1 && first.getAttackCount()==3 && first.getActionsRemaining()==0
+			check(alice.command("STRIKE","test rat").contains("You miss test rat."),"The third attack should miss after its penalty");
+			check(rat.curState().getHitPoints()==2 && first.getAttackCount()==3 && first.getActionsRemaining()==0
 				&& encounter.getCurrentParticipant()==second,"Third strike should exhaust the turn and advance once");
 			check(alice.getMob().actions()==nativeCredits && !rat.isInCombat() && !alice.getMob().isInCombat(),"Strike must not debit native credits or start native combat");
 			bob.command("ENDTURN");
 			// Scheduling is captured by this fixture; advance the NPC turn explicitly.
 			check(encounter.endTurn(defender) && encounter.getRound()==2,"Fixture should return to Alice next round");
+			rat.curState().setHitPoints(1);
 			alice.command("STRIKE","test rat");
 			check(rat.curState().getHitPoints()==0 && first.getAttackCount()==1,"Damage should clamp at zero HP");
 			check(encounter.getState()==GeneralEncounter.State.COMPLETED && manager.getEncounter()==null
 				&& first.getActionsRemaining()==0,"Final hostile knockout should complete victory and discard unused actions");
 			check(alice.command("STRIKE","test rat").contains("not in an encounter"),"Completed room must reject strike submissions");
+			checkDegreesAndDamage();
 			final Strike command=new Strike();
 			check(command.actionsCost(alice.getMob(),Arrays.asList("STRIKE","rat"))==0.0
 				&& command.combatActionsCost(alice.getMob(),Arrays.asList("STRIKE","rat"))==0.0 && !command.canBeOrdered(),"Command must avoid native costs and orders");
@@ -105,6 +101,21 @@ public class EncounterStrikeTest extends StdTest
 		}
 		catch(final Exception | AssertionError error) { return error.toString(); }
 		finally { rat.destroy(); outsider.destroy(); room.destroy(); hall.destroy(); area.destroy(); }
+	}
+
+	private static void checkDegreesAndDamage()
+	{
+		final CombatProfile.WeaponProfile blade = new CombatProfile.WeaponProfile(5, 5, 1, 6, 2);
+		check(MeleeStrikeRules.roll(blade, 0, 14, sides -> sides == 20 ? 9 : 4).damage == 6,
+			"Meeting AC should hit and include the flat weapon bonus");
+		check(MeleeStrikeRules.roll(blade, 0, 14, sides -> sides == 20 ? 19 : 4).damage == 12,
+			"Beating AC by ten should double the complete damage roll");
+		check(MeleeStrikeRules.roll(blade, 1, 14, sides -> sides == 20 ? 20 : 4).degree == MeleeStrikeRules.Degree.CRITICAL_HIT,
+			"A natural twenty should turn a regular hit into a critical hit");
+		check(MeleeStrikeRules.roll(blade, 0, 6, sides -> 1).degree == MeleeStrikeRules.Degree.MISS,
+			"A natural one should turn a regular hit into a miss");
+		check(MeleeStrikeRules.roll(blade, 2, 14, sides -> 9).degree == MeleeStrikeRules.Degree.CRITICAL_MISS,
+			"Missing AC by ten should be a critical miss");
 	}
 
 	/**

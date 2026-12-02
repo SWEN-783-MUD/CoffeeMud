@@ -125,7 +125,7 @@ public class EncounterVictoryTest extends StdTest
 	private static final class VictoryRoom extends StdRoom
 	{
 		final List<Runnable> tasks=new ArrayList<Runnable>();
-		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> tasks.add(task))
+		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> tasks.add(task), sides -> sides == 20 ? 19 : 1)
 		{
 			/** @return true for this isolated prototype room */
 			@Override public boolean isEnabled() { return true; }
