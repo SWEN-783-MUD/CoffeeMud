@@ -9,6 +9,7 @@ import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.application.MUD;
 import com.planet_ink.coffee_mud.core.CMClass;
 import com.planet_ink.coffee_mud.core.CMLib;
+import com.planet_ink.coffee_mud.core.CMStrings;
 import com.planet_ink.coffee_mud.core.Log;
 import com.planet_ink.coffee_mud.core.demo.RatMountain;
 import com.planet_ink.coffee_mud.core.demo.RatMountainHero;
@@ -46,7 +47,7 @@ public final class RatMountainHost
 			for(final RatMountainHero hero : RatMountainHero.values())
 			{
 				final MOB player = CMClass.getMOB("StdMOB");
-				player.setName(hero.login);
+				player.setName(CMStrings.capitalizeAndLower(hero.login));
 				player.setPlayerStats((PlayerStats)CMClass.getCommon("DefaultPlayerStats"));
 				player.playerStats().setPassword(credentials.getProperty(hero.login));
 				player.baseCharStats().setMyRace(CMClass.getRace("Human"));
@@ -59,6 +60,8 @@ public final class RatMountainHost
 				run.register(player, hero);
 				CMLib.players().addPlayer(player);
 				CMLib.database().DBCreateCharacter(player);
+				if(CMLib.players().getPlayer(hero.login) != player || CMLib.database().DBUserSearch(hero.login) == null)
+					throw new IllegalStateException("The demo login could not be registered for " + hero.login);
 			}
 
 			final Path shutdown = Paths.get("shutdown.flag");
