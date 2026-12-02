@@ -747,6 +747,8 @@ public class GuardroomEncounterTest extends StdTest
 	private static void nameRoom(final Room room, final Area area, final String name)
 	{
 		room.setArea(area);
+		room.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
+		room.recoverPhyStats();
 		room.setRoomID(area.Name() + "#" + name);
 		room.setDisplayText(name);
 	}

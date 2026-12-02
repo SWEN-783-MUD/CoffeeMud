@@ -183,6 +183,8 @@ public class EncounterNpcTurnTest extends StdTest
 		Fixture(final boolean npcFirst)
 		{
 			room.setArea(area);
+			room.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
+			room.recoverPhyStats();
 			room.bringMobHere(npcOne,false); room.bringMobHere(npcTwo,false);
 			alice=new TestPlayer("NpcTarget"+UUID.randomUUID().toString().substring(0,8),room);
 			alice.getMob().curState().setHitPoints(20);

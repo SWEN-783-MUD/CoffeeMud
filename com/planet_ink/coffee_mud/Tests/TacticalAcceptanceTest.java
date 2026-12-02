@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.planet_ink.coffee_mud.Areas.interfaces.Area;
 import com.planet_ink.coffee_mud.Combat.EncounterHealth;
+import com.planet_ink.coffee_mud.Combat.CombatProfile;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
@@ -61,6 +62,8 @@ public class TacticalAcceptanceTest extends StdTest
 			@Override public EncounterManager getEncounterManager() { return owner; }
 		};
 		room.setArea(area);
+		room.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
+		room.recoverPhyStats();
 		room.setRoomID(area.Name() + "#1");
 
 		final MOB firstGuard = CMClass.getMOB("StdMOB");
@@ -109,6 +112,7 @@ public class TacticalAcceptanceTest extends StdTest
 				manager.completeEncounter(encounter);
 			}
 			checkStrikeTargets(manager, alice, bob, firstGuard, secondGuard);
+			checkStaffReach(manager, alice, bob, firstGuard);
 			checkRescuePlacementRollback(alice.getMob(), secondGuard, bob.getMob(), carol.getMob());
 			return null;
 		}
@@ -329,11 +333,13 @@ public class TacticalAcceptanceTest extends StdTest
 		check(manager.trySetEncounter(encounter) && manager.activateEncounter(encounter), "The two-guard fight should open");
 		try
 		{
+			check(alice.command("TACTICALMAP", "FULL").contains("Sight: Full Board"),
+				"The player should be able to identify guards behind the wall in full-board mode");
 			final String choices = alice.command("STRIKE", "Guard");
 			check(choices.contains("Multiple targets match") && choices.contains("Guard [#3] at D1")
 				&& choices.contains("Guard [#4] at E1") && attacker.getActionsRemaining() == 3
 				&& firstGuard.curState().getHitPoints() == 2 && secondGuard.curState().getHitPoints() == 1,
-				"An ambiguous Strike should offer both stable IDs without spending an action or damaging either guard");
+				"An ambiguous Strike should offer both stable IDs without spending an action or damaging either guard: " + choices);
 
 			check(alice.command("STRIKE", "#4").contains("out of Strike reach") && attacker.getActionsRemaining() == 3,
 				"A visible but distant target should report reach and preserve the action");
@@ -360,6 +366,36 @@ public class TacticalAcceptanceTest extends StdTest
 				&& firstGuard.curState().getHitPoints() == 1, "The name should work when only one eligible guard remains");
 			check(alice.command("STRIKE", "#3").contains("Victory!") && manager.getEncounter() == null,
 				"Victory should follow the final Strike on the remaining guard");
+		}
+		finally
+		{
+			manager.completeEncounter(encounter);
+		}
+	}
+
+	private static void checkStaffReach(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
+										final MOB guard) throws Exception
+	{
+		EncounterHealth.resetEnemy(guard, 5);
+		final TacticalRoomLayout authored = TacticalRoomLayout.parse("terrain=...\narrivals=A1 B1\nnpcs=C1");
+		final EncounterOccupancy<EncounterParticipant> board = new EncounterOccupancy<>(authored.layout());
+		final CombatProfile defaults = CombatProfile.capture(alice.getMob());
+		final CombatProfile staff = new CombatProfile(defaults.maxHitPoints, defaults.armorClass, defaults.speedFeet,
+			defaults.perception, defaults.stealth, defaults.dexterity, new CombatProfile.WeaponProfile(10, 5, 1, 6, 0), false);
+		final EncounterParticipant leader = new EncounterParticipant(alice.getMob(), null, staff);
+		final EncounterParticipant ally = new EncounterParticipant(bob.getMob());
+		final EncounterParticipant enemy = new EncounterParticipant(guard);
+		place(board, leader, "A1");
+		place(board, ally, "B1");
+		place(board, enemy, "C1");
+
+		final GeneralEncounter encounter = fixtureEncounter(Arrays.asList(leader, ally, enemy), authored, board);
+		check(manager.trySetEncounter(encounter) && manager.activateEncounter(encounter), "The reach fixture should activate");
+		try
+		{
+			check(alice.command("STRIKE", "#3").contains("You strike Guard")
+				&& guard.curState().getHitPoints() == 4 && leader.getActionsRemaining() == 2,
+				"A 10-foot staff should reach an enemy across a friendly combatant");
 		}
 		finally
 		{

@@ -200,6 +200,8 @@ public final class TacticalRoomLayout
 			profiles.put(terrain.id(), terrain);
 		}
 
+		profiles.put("impassable", new GridTerrain("impassable", true, false, false));
+
 		for(final String key : properties.stringPropertyNames())
 		{
 			if(!key.startsWith("tile."))

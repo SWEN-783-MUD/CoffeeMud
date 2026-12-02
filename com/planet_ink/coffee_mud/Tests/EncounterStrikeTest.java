@@ -6,6 +6,9 @@ import java.util.UUID;
 import com.planet_ink.coffee_mud.Areas.interfaces.Area;
 import com.planet_ink.coffee_mud.Combat.*;
 import com.planet_ink.coffee_mud.Commands.Strike;
+import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
+import com.planet_ink.coffee_mud.Items.interfaces.Item;
+import com.planet_ink.coffee_mud.Items.interfaces.Wearable;
 import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.Tests.PartyInviteCommandTest.TestPlayer;
@@ -41,6 +44,8 @@ public class EncounterStrikeTest extends StdTest
 		final MOB rat=CMClass.getMOB("Rat");
 		final MOB outsider=CMClass.getMOB("Rat");
 		room.setArea(area); hall.setArea(area);
+		room.basePhyStats().setDisposition(PhyStats.IS_LIGHTSOURCE);
+		room.recoverPhyStats();
 		rat.setName("test rat"); outsider.setName("other rat");
 		room.bringMobHere(rat,false); room.bringMobHere(outsider,false);
 		rat.curState().setHitPoints(4);
@@ -50,10 +55,14 @@ public class EncounterStrikeTest extends StdTest
 			check(alice.command("STRIKE").contains("Usage: STRIKE"),"Missing target should explain syntax");
 			check(alice.command("STRIKE","test rat").contains("not in an encounter"),"Strike must not start native or encounter combat");
 			final EncounterParticipant first=new EncounterParticipant(alice.getMob());
+			final Item shield = CMClass.getArmor("StdShield");
+			bob.getMob().addItem(shield);
+			shield.wearAt(Wearable.WORN_HELD);
 			final CombatProfile defaults = CombatProfile.capture(bob.getMob());
+			check(defaults.hasShield, "The profile should detect an equipped CoffeeMud shield");
 			final EncounterParticipant second=new EncounterParticipant(bob.getMob(), null, new CombatProfile(
 				defaults.maxHitPoints, 17, defaults.speedFeet, defaults.perception, defaults.stealth,
-				defaults.dexterity, defaults.weapon, true));
+				defaults.dexterity, defaults.weapon, defaults.hasShield));
 			final EncounterParticipant defender=new EncounterParticipant(rat);
 			final GeneralEncounter encounter=new GeneralEncounter(Arrays.asList(first,second,defender));
 			final EncounterManager manager=room.getEncounterManager();

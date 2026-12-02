@@ -108,14 +108,10 @@ Each request can be processed once, including rejected requests. Resolution is
 serialized, and nested action submissions during callbacks are rejected. This is
 not an ordered queue: no requests are retained, and a request does not capture its
 originating turn for later execution. Do not store requests for delayed replay.
-The player-facing library rejects NPC commands; the same resolver can serve
-enrolled NPCs through a future manager-owned NPC entry point.
+The player-facing library rejects NPC commands. The room manager submits
+scheduled NPC actions to the same resolver.
 
-The actor check uses CoffeeMud's existing alive/awake/mobile/unbound checks;
-encounter-specific unconscious state and automatic turn skipping remain future
-work. Only End Turn has a production action implementation. Missing grid, preset,
-or combat-math integrations must be reported by action validation before effects
-or resource consumption, rather than returning simulated success.
+The actor check combines CoffeeMud's alive, awake, mobile and unbound checks with encounter knockout restrictions. The shared resolver runs End Turn, Stride, Strike and Raise a Shield. A rejected action preserves its budget. Legal Strikes consume one action and count toward the multiple-attack penalty even when they miss.
 
 `EncounterCommandTest` runs the registered command in a host with real player
 fixtures. It checks library discovery, room-scoped lookup, argument errors,
@@ -127,12 +123,11 @@ zero-cost actions, exhausted budgets, completion during follow-up, request repla
 nested callbacks, exception propagation, and concurrent spending. It also belongs
 to `encounter` and `exec_integration`.
 
-The ordered queue, originating-turn identity, timeouts, automatic turn notifications,
-other combat actions, and cross-room enrollment tracking remain separate work.
+Scheduled NPC actions bind to their encounter, actor and round. Player submissions continue to resolve synchronously.
 
-`EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. See [encounter setup](../docs/encounter-setup.md) for missing provider boundaries.
+`EncounterSetupTest` exercises managed setup with a synthetic monotonic clock and scheduler, strict before-deadline party arrival, deadline equality rejection, blocked finalization and explicit retry, duplicate callbacks, and pending movement restrictions. It also checks four-player admission and initiative across two entrances. See [encounter setup](../docs/encounter-setup.md) for the combat profile and setup rules.
 
-`EncounterStrikeTest` covers registered STRIKE command submission, target/phase/position rejection without effects, one-use damage, action and attack accounting, exhaustion advancement, zero-HP clamping and isolation from native combat.
+`EncounterStrikeTest` covers registered STRIKE command submission, target/phase/position rejection without effects, one-use damage, hit and critical thresholds, multiple-attack penalties, shield duration, action accounting, zero-HP clamping and isolation from native combat.
 
 `EncounterNpcTurnTest` uses captured scheduler callbacks to verify consecutive NPC turns, shared Strike/resource accounting, deterministic targeting, legal-action fallback, incapacitated/downed NPC skips, pause/resume and replacement invalidation, duplicate/previous-round callbacks and an all-players-down pause.
 

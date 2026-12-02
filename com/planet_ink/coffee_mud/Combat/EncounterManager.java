@@ -64,7 +64,7 @@ public class EncounterManager
 	private List<EncounterEnemySnapshot> enemyStarts=Collections.emptyList();
 	/** Last failed defeat precondition, to avoid repeating the same diagnostic. */
 	private String defeatBlockReason;
-	/** Prototype decisions are separate from scheduling and resource accounting. */
+	/** NPC choices are separate from scheduling and resource accounting. */
 	private final NpcCombatPolicy npcPolicy=new NpcCombatPolicy();
 	/** NPC and player actions use the same common prerequisite/effect pipeline. */
 	private final ActionResolver npcResolver=new ActionResolver();
@@ -598,9 +598,8 @@ public class EncounterManager
 		if(setup==null || setup.encounter!=encounter || !setup.accepts(clock.getAsLong())
 		|| batch.source==null || batch.source.getArea()!=room.getArea())
 			return; // No late admission, even if the scheduler callback is delayed.
-		// TODO MUD-3.6: future late arrivals need a separate next-round admission
-		// path, described by EncounterSetupStubs.getLateJoinRound. They must never
-		// reopen this initial window; the current implementation simply rejects them.
+		// Ordinary late arrivals stay outside this admission path. A future admission
+		// rule would run at a round boundary after the opening window has closed.
 		final EncounterSetup expected=setup;
 		CMLib.parties().commitEncounterChange(() -> {
 			final List<MOB> teammates=outsidePartyMembers(expected.encounter);
@@ -685,6 +684,15 @@ public class EncounterManager
 		return false;
 	}
 
+	private void announceInitiative(final GeneralEncounter current, final EncounterParticipant member)
+	{
+		final InitiativeRoll roll = current.initiativeOf(member);
+		if(roll != null)
+			member.getMob().tell(CMLib.lang().L("Initiative (@x1): @x2 + (@x3) = @x4.",
+				roll.usedStealth ? CMLib.lang().L("Stealth") : CMLib.lang().L("Perception"),
+				Integer.toString(roll.die), Integer.toString(roll.modifier), Integer.toString(roll.total())));
+	}
+
 	private void announceOpening(final GeneralEncounter current)
 	{
 		final EncounterParticipant first = current.getCurrentParticipant();
@@ -695,11 +703,7 @@ public class EncounterManager
 			if(viewer.isMonster() || (viewer.location() != room) || !room.isInhabitant(viewer))
 				continue;
 
-			final InitiativeRoll roll = current.initiativeOf(participant);
-			if(roll != null)
-				viewer.tell(CMLib.lang().L("Initiative (@x1): @x2 + (@x3) = @x4.",
-					roll.usedStealth ? CMLib.lang().L("Stealth") : CMLib.lang().L("Perception"),
-					Integer.toString(roll.die), Integer.toString(roll.modifier), Integer.toString(roll.total())));
+			announceInitiative(current, participant);
 
 			if(first == participant)
 				viewer.tell(opening + " " + CMLib.lang().L("It is your turn."));
@@ -1063,6 +1067,8 @@ public class EncounterManager
 		});
 		if(resumed)
 		{
+			for(final EncounterParticipant rescuer : admitted)
+				announceInitiative(expected.encounter, rescuer);
 			for(final EncounterParticipant member : expected.encounter.getParticipants())
 				if(!member.getMob().isMonster())
 					member.getMob().tell("Rescue succeeded. Combat resumes at round "+expected.encounter.getRound()+"; downed teammates remain unconscious.");

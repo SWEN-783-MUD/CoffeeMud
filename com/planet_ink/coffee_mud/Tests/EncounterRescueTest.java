@@ -74,10 +74,10 @@ public class EncounterRescueTest extends StdTest
 			f.room.tasks.get(2).run(); // New-round NPC, not the pre-pause ticket.
 			final EncounterParticipant rescuer=f.encounter.getParticipants().get(2);
 			check(f.encounter.getCurrentParticipant()==rescuer && rescuer.getActionsRemaining()==3
-				&& f.carol.getMob().curState().getHitPoints()==7,"Rescuer must get a normal turn in preserved order");
+				&& f.carol.getMob().curState().getHitPoints()==8,"Rescuer must get a normal turn in preserved order");
 			f.room.now=15000L;
 			oldTimer.run();
-			check(f.encounter.getState()==GeneralEncounter.State.ACTIVE && f.carol.getMob().curState().getHitPoints()==7,
+			check(f.encounter.getState()==GeneralEncounter.State.ACTIVE && f.carol.getMob().curState().getHitPoints()==8,
 				"Old deadline cannot defeat a successfully rescued encounter");
 			f.dave.command("EAST");
 			check(f.encounter.getParticipants().size()==3,"Ordinary late joining must remain disabled after rescue");

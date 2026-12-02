@@ -70,7 +70,7 @@ public class EncounterVictoryTest extends StdTest
 			oldNpc.run();
 			check(EncounterHealth.isKnockedOut(alice.getMob()) && alice.getMob().curState().getHitPoints()==0
 				&& CMLib.flags().isSleeping(alice.getMob()) && !alice.getMob().amDead(),"Zero HP must create unconsciousness without native death");
-			check(encounter.getCurrentParticipant()==winner && bob.getMob().curState().getHitPoints()==6,
+			check(encounter.getCurrentParticipant()==winner && bob.getMob().curState().getHitPoints()==7,
 				"NPC should retarget after knockout and downed player's turn must be skipped");
 			alice.command("NORTH"); alice.command("WAKE"); alice.command("STAND");
 			alice.command("STRIKE","victory rat");
@@ -80,7 +80,7 @@ public class EncounterVictoryTest extends StdTest
 			CMLib.combat().recoverTick(alice.getMob(),alice.getMob().curState());
 			CMLib.combat().recoverTick(bob.getMob(),bob.getMob().curState());
 			CMLib.combat().recoverTick(rat,rat.curState());
-			check(alice.getMob().curState().getHitPoints()==0 && bob.getMob().curState().getHitPoints()==6
+			check(alice.getMob().curState().getHitPoints()==0 && bob.getMob().curState().getHitPoints()==7
 				&& rat.curState().getHitPoints()==1,"Native resting must not heal encounter participants");
 			final CMMsg death=CMClass.getMsg(alice.getMob(),null,null,CMMsg.MSG_DEATH,null);
 			check(!alice.getMob().fetchEffect(EncounterHealth.KNOCKOUT_EFFECT).okMessage(alice.getMob(),death),
@@ -90,7 +90,7 @@ public class EncounterVictoryTest extends StdTest
 				&& owner.getEncounter()==null && encounter.getCurrentParticipant()==null,"Last hostile must trigger one automatic victory");
 			check(alice.getMob().curState().getHitPoints()==1 && !EncounterHealth.isKnockedOut(alice.getMob())
 				&& !CMLib.flags().isSleeping(alice.getMob()),"Victory must wake KO players at exactly one HP");
-			check(bob.getMob().curState().getHitPoints()==6,"Victory must not heal a conscious player");
+			check(bob.getMob().curState().getHitPoints()==7,"Victory must not heal a conscious player");
 			check(rat.curState().getHitPoints()==0 && EncounterHealth.isKnockedOut(rat) && !rat.amDead()
 				&& room.isInhabitant(rat),"Victory must leave defeated NPCs down without native death or respawn");
 			CMLib.combat().recoverTick(rat,rat.curState());
@@ -103,14 +103,14 @@ public class EncounterVictoryTest extends StdTest
 				&& downed.getApproach().activity==Activity.AVOID_NOTICE,"Victory resets activity without rewriting saved approach");
 			alice.getMob().curState().setHitPoints(3);
 			owner.continueTurns(encounter); oldNpc.run();
-			check(alice.getMob().curState().getHitPoints()==3 && bob.getMob().curState().getHitPoints()==6,
+			check(alice.getMob().curState().getHitPoints()==3 && bob.getMob().curState().getHitPoints()==7,
 				"Duplicate outcome checks and stale NPC callbacks cannot repeat recovery or damage");
 			check(!owner.startEncounter(bob.getMob(),rat),"A defeated NPC must not reopen an encounter");
 			nextRat.setName("next rat"); nextRat.curState().setHitPoints(3); room.bringMobHere(nextRat,false);
 			check(owner.startEncounter(bob.getMob(),nextRat) && owner.getEncounter()!=encounter,
 				"Victory must free the room for the next encounter");
 			oldNpc.run();
-			check(nextRat.curState().getHitPoints()==3 && bob.getMob().curState().getHitPoints()==6,
+			check(nextRat.curState().getHitPoints()==3 && bob.getMob().curState().getHitPoints()==7,
 				"Old NPC work must not damage participants of a replacement fight");
 			owner.completeEncounter((GeneralEncounter)owner.getEncounter());
 			alice.command("NORTH");
