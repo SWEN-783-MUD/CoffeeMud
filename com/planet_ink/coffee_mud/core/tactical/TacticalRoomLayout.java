@@ -8,31 +8,36 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 
 import com.planet_ink.coffee_mud.core.Directions;
+import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
 
 /** An authored tactical layout and its ordered lists of starting tiles. */
 public final class TacticalRoomLayout
 {
 	private final TacticalLayout layout;
 	private final Map<Integer, List<GridCoordinate>> entrances;
+	private final Map<Integer, GridCoordinate> doorways;
 	private final List<GridCoordinate> otherArrivals;
 	private final List<GridCoordinate> npcStarts;
 
 	private TacticalRoomLayout(final TacticalLayout layout, final Map<Integer, List<GridCoordinate>> entrances,
-							   final List<GridCoordinate> otherArrivals, final List<GridCoordinate> npcStarts)
+							   final Map<Integer, GridCoordinate> doorways, final List<GridCoordinate> otherArrivals,
+							   final List<GridCoordinate> npcStarts)
 	{
 		this.layout = layout;
 		this.entrances = Collections.unmodifiableMap(entrances);
+		this.doorways = Collections.unmodifiableMap(doorways);
 		this.otherArrivals = otherArrivals;
 		this.npcStarts = npcStarts;
 	}
 
 	/**
 	 * Reads a properties document with slash-separated terrain rows, optional
-	 * walls, and ordered starting areas for directional arrivals, other arrivals,
+	 * walls, optional doorway tiles, and ordered starting areas for directional arrivals, other arrivals,
 	 * and NPCs. Every starting coordinate must be a walkable tile.
 	 * @param source the authored room text
 	 * @return a validated room layout and its starting areas
@@ -52,16 +57,26 @@ public final class TacticalRoomLayout
 
 		final TacticalLayout layout = readLayout(properties);
 		final Map<Integer, List<GridCoordinate>> entrances = new HashMap<>();
+		final Map<Integer, GridCoordinate> doorways = new HashMap<>();
 		for(final String key : properties.stringPropertyNames())
 		{
 			if(key.startsWith("entry."))
-				entrances.put(Integer.valueOf(entryDirection(key)), readStarts(properties, key, layout));
+				entrances.put(Integer.valueOf(entryDirection(key.substring(6))), readStarts(properties, key, layout));
+			else
+			if(key.startsWith("door."))
+			{
+				final int direction = entryDirection(key.substring(5));
+				final GridCoordinate tile = GridCoordinate.parse(properties.getProperty(key).trim());
+				if(!boundaryDoorway(layout, tile, direction))
+					throw new IllegalArgumentException(key + " must open onto a walkable boundary tile");
+				doorways.put(Integer.valueOf(direction), tile);
+			}
 			else
 			if(!"terrain".equals(key) && !"walls".equals(key) && !"arrivals".equals(key) && !"npcs".equals(key))
 				throw new IllegalArgumentException("Unknown tactical room property " + key);
 		}
 
-		return new TacticalRoomLayout(layout, entrances, readStarts(properties, "arrivals", layout),
+		return new TacticalRoomLayout(layout, entrances, doorways, readStarts(properties, "arrivals", layout),
 			readStarts(properties, "npcs", layout));
 	}
 
@@ -79,6 +94,47 @@ public final class TacticalRoomLayout
 	public List<GridCoordinate> entranceStarts(final int entrySide)
 	{
 		return entrances.getOrDefault(Integer.valueOf(entrySide), Collections.emptyList());
+	}
+
+	/**
+	 * Finds the tile beside a room doorway. Older layouts can use a boundary
+	 * starting tile as the landmark when the doorway has no explicit coordinate.
+	 * @param direction direction toward the adjacent room
+	 * @return a mapped doorway tile if one exists for this direction
+	 */
+	public Optional<GridCoordinate> doorwayTile(final int direction)
+	{
+		final GridCoordinate tile = doorways.get(Integer.valueOf(direction));
+		if(tile != null)
+			return Optional.of(tile);
+		return entranceStarts(direction).stream().filter(start -> boundaryDoorway(layout, start, direction)).findFirst();
+	}
+
+	/**
+	 * Finds the exterior edge at the mapped doorway.
+	 * @param direction direction toward the adjacent room
+	 * @return doorway edge if the layout has a doorway tile
+	 */
+	public Optional<GridEdge> doorwayEdge(final int direction)
+	{
+		return doorwayTile(direction).map(tile -> edgeAt(tile, direction));
+	}
+
+	private static boolean boundaryDoorway(final TacticalLayout layout, final GridCoordinate tile, final int direction)
+	{
+		if(!layout.terrainAt(tile).filter(terrain -> !terrain.blocksMovement()).isPresent())
+			return false;
+		final int col = tile.column() + (direction == Directions.EAST ? 1 : direction == Directions.WEST ? -1 : 0);
+		final int row = tile.row() + (direction == Directions.SOUTH ? 1 : direction == Directions.NORTH ? -1 : 0);
+		return ((col < 0) || (row < 0) || !layout.contains(GridCoordinate.at(col, row)))
+			&& !layout.hasWall(edgeAt(tile, direction));
+	}
+
+	private static GridEdge edgeAt(final GridCoordinate tile, final int direction)
+	{
+		if(direction == Directions.NORTH || direction == Directions.SOUTH)
+			return GridEdge.at(tile.column(), tile.row() + (direction == Directions.SOUTH ? 1 : 0), Axis.HORIZONTAL);
+		return GridEdge.at(tile.column() + (direction == Directions.EAST ? 1 : 0), tile.row(), Axis.VERTICAL);
 	}
 
 	/**
@@ -145,13 +201,13 @@ public final class TacticalRoomLayout
 	{
 		switch(property)
 		{
-		case "entry.north":
+		case "north":
 			return Directions.NORTH;
-		case "entry.south":
+		case "south":
 			return Directions.SOUTH;
-		case "entry.east":
+		case "east":
 			return Directions.EAST;
-		case "entry.west":
+		case "west":
 			return Directions.WEST;
 		default:
 			throw new IllegalArgumentException("Unknown entrance " + property);

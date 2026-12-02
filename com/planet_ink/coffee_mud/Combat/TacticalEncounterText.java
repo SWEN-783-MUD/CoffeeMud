@@ -1,9 +1,11 @@
 package com.planet_ink.coffee_mud.Combat;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.StringJoiner;
 
 import com.planet_ink.coffee_mud.Combat.TacticalEncounterView.Combatant;
@@ -15,7 +17,9 @@ import com.planet_ink.coffee_mud.Locales.interfaces.Room;
 import com.planet_ink.coffee_mud.MOBS.interfaces.MOB;
 import com.planet_ink.coffee_mud.core.CMLib;
 import com.planet_ink.coffee_mud.core.Directions;
+import com.planet_ink.coffee_mud.core.party.ExplorationContext;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
+import com.planet_ink.coffee_mud.core.tactical.GridEdge;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
@@ -109,7 +113,7 @@ public final class TacticalEncounterText
 
 		String text()
 		{
-			final String text = render(view, view.viewerUnconscious() ? "" : renderKnownEntrances(encounter.roomLayout(), room, viewer));
+			final String text = render(view, view.viewerUnconscious() ? new Doorways() : observeDoorways(encounter.roomLayout(), room, viewer));
 
 			// A room change or encounter completion can invalidate a view during rendering.
 			return isCurrent() ? text : "";
@@ -129,46 +133,89 @@ public final class TacticalEncounterText
 	}
 
 	/**
-	 * Lists the authored areas of exits the viewer can currently observe.
-	 * @param authored the room layout used for survey or encounter setup
-	 * @param room the viewer's current room
-	 * @param viewer the character viewing the room
-	 * @return a localized list with CoffeeMud line endings, or an empty string
+	 * Renders observable doorways, occupied guard posts and the player's possible starts.
+	 * @param viewer exploring character
+	 * @param room current room
+	 * @param authored authored geometry
+	 * @return survey text using CoffeeMud line endings
 	 */
-	public static String renderKnownEntrances(final TacticalRoomLayout authored, final Room room, final MOB viewer)
+	public static String surveyFor(final MOB viewer, final Room room, final TacticalRoomLayout authored)
 	{
+		final Doorways doorways = observeDoorways(authored, room, viewer);
+		final Map<GridCoordinate, Character> posts = new HashMap<>();
+		final StringBuilder enemies = new StringBuilder();
+		final EncounterManager manager = room.getEncounterManager();
+		if(manager != null)
+		{
+			for(final Map.Entry<MOB, GridCoordinate> post : manager.visibleHostilePosts(viewer).entrySet())
+			{
+				final char marker = Character.forDigit(posts.size() + 1, 36);
+				posts.put(post.getValue(), Character.valueOf(marker == 0 ? '*' : marker));
+				enemies.append(CMLib.lang().L("@x1  @x2 [@x3]\n\r",
+					String.valueOf(posts.get(post.getValue())), post.getKey().name(viewer), post.getValue().label()));
+			}
+		}
+
+		final StringBuilder out = new StringBuilder(CMLib.lang().L("^HTactical survey^N\n\r"));
+		appendTerrain(out, TacticalLayoutText.renderWithMarkers(authored.layout(), posts, doorways.edges));
+		out.append(doorways.labels);
+		if(enemies.length() > 0)
+			out.append(CMLib.lang().L("\n\r^HVisible enemies at their posts^N\n\r")).append(enemies);
+
+		final ExplorationContext approach = CMLib.parties().explorationContext(viewer);
+		final int direction = (approach != null && approach.room == room) ? approach.entrySide : ExplorationContext.UNKNOWN_ENTRY;
+		final StringJoiner starts = new StringJoiner(", ");
+		for(final GridCoordinate tile : authored.startsFor(direction, false))
+			starts.add(tile.label());
+		if(direction >= 0 && direction < Directions.NUM_DIRECTIONS())
+			out.append(CMLib.lang().L("\n\rPossible starts from the @x1 doorway: @x2",
+				CMLib.directions().getDirectionName(direction, CMLib.flags().getDirType(room)).toLowerCase(java.util.Locale.ROOT),
+				starts.toString()));
+		else
+			out.append(CMLib.lang().L("\n\rPossible starts here: @x1", starts.toString()));
+		return out.toString().trim();
+	}
+
+	private static final class Doorways
+	{
+		private final Set<GridEdge> edges = new HashSet<>();
+		private final StringBuilder labels = new StringBuilder();
+	}
+
+	private static Doorways observeDoorways(final TacticalRoomLayout authored, final Room room, final MOB viewer)
+	{
+		final Doorways doorways = new Doorways();
 		final CMFlagLibrary flags = CMLib.flags();
 		if(!flags.canSee(viewer) || !flags.canBeSeenBy(room, viewer)
 		|| ((room.getArea() != null) && (room.getArea().getClimateObj().weatherType(room) == Climate.WEATHER_FOG)))
-			return "";
+			return doorways;
 
 		final Directions.DirType directionType = flags.getDirType(room);
-		final StringBuilder exits = new StringBuilder();
 		for(final int direction : Directions.DISPLAY_CODES())
 		{
-			final List<GridCoordinate> starts = authored.entranceStarts(direction);
-			if(starts.isEmpty())
-				continue;
-
-			// Authored starts only appear if the exit itself is observable from this room.
 			final Room destination = room.getRoomInDir(direction);
 			final Exit exit = room.getExitInDir(direction);
 			if((destination == null) || (exit == null) || !flags.canBeSeenBy(exit, viewer)
 			|| (exit.viewableText(viewer, destination).length() == 0))
 				continue;
 
-			if(exits.length() == 0)
-				exits.append(CMLib.lang().L("\n\r^HKnown entrances^N\n\r"));
-			final StringJoiner labels = new StringJoiner(", ");
-			for(final GridCoordinate tile : starts)
-				labels.add(tile.label());
-			exits.append(CMLib.lang().L("@x1: @x2\n\r", CMLib.directions().getDirectionName(direction, directionType),
-				labels.toString()));
+			if(doorways.labels.length() == 0)
+				doorways.labels.append(CMLib.lang().L("\n\r^HDoorways^N\n\r"));
+			final String name = CMLib.directions().getDirectionName(direction, directionType);
+			final GridCoordinate tile = authored.doorwayTile(direction).orElse(null);
+			if(tile != null)
+			{
+				authored.doorwayEdge(direction).ifPresent(doorways.edges::add);
+				doorways.labels.append(CMLib.lang().L("@x1 to @x2 (beside @x3)\n\r",
+					name, destination.displayText(viewer), tile.label()));
+			}
+			else
+				doorways.labels.append(CMLib.lang().L("@x1 to @x2\n\r", name, destination.displayText(viewer)));
 		}
-		return exits.toString();
+		return doorways;
 	}
 
-	private static String render(final TacticalEncounterView view, final String entrances)
+	private static String render(final TacticalEncounterView view, final Doorways doorways)
 	{
 		final Map<GridCoordinate, Character> markers = new HashMap<>();
 		final StringBuilder roster = new StringBuilder();
@@ -208,9 +255,9 @@ public final class TacticalEncounterText
 			out.append(view.awaitingRescue() ? CMLib.lang().L("Waiting for rescue.\n\r")
 				: CMLib.lang().L("Waiting for the fight to end.\n\r"));
 		}
-		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers));
-		if(!entrances.isEmpty())
-			out.append(entrances).append("\n\r");
+		appendTerrain(out, TacticalLayoutText.renderWithMarkers(view.layout(), markers, doorways.edges));
+		if(doorways.labels.length() > 0)
+			out.append(doorways.labels).append("\n\r");
 		out.append(roster);
 
 		if(view.hasActiveTurn())
@@ -230,6 +277,6 @@ public final class TacticalEncounterText
 	{
 		for(final String line : lines)
 			out.append(line).append("\n\r");
-		out.append(CMLib.lang().L("\n\r. Floor   T Low obstacle   # Solid obstacle   | - Wall\n\r"));
+		out.append(CMLib.lang().L("\n\r. Floor   T Low obstacle   # Solid obstacle   | - Wall   = Doorway\n\r"));
 	}
 }

@@ -156,8 +156,12 @@ The resource describes north-to-south terrain rows separated by slashes.
 Use `.` for floor, `T` for a low obstacle, `#` for a solid obstacle,
 and `_` for an omitted square. Each comma-separated `walls` entry names
 a pair of adjacent coordinates. Starting lists are space-separated and
-must reference walkable tiles. The guardroom example uses a single
-room ID. The assignment manifest below can map additional rooms.
+must reference walkable tiles. Optional `door.west` and `door.south` entries
+give the map a doorway edge separate from the list of starting squares.
+The tile must be walkable and open on that exterior edge. Replace `west`
+or `south` with the appropriate cardinal direction.
+The guardroom example uses a single room ID. The assignment manifest
+below can map additional rooms.
 
 ## Assign layouts to more rooms
 
@@ -192,15 +196,15 @@ different board.
 ## Survey a room before combat
 
 Use `SURVEY` in an observable room with a tactical layout. The command shares
-the terrain renderer and coordinates with `TACTICALMAP`. Each listed entrance
-shows the authored starting area for a visible CoffeeMud exit. Unmapped
-arrivals, NPC starts and participant positions stay out of the survey. Use
-`LOOK` for visible creatures and other ordinary room details.
+the terrain and coordinates with `TACTICALMAP`. A `=` on a tile edge marks a
+visible CoffeeMud exit. The doorway list gives the direction, destination, and
+adjacent tile. Use `LOOK` for ordinary room details.
 
-Survey costs no actions and leaves the player in ordinary room exploration.
-The tactical map becomes available to enrolled players when the encounter
-opens. Its entrance list uses the same visibility checks and starting areas
-as the survey.
+The survey marks visible enemies at their configured opening posts and lists
+the possible starting squares for the doorway you used to enter the room.
+Starting squares are tried in the listed order. Survey costs no actions and
+leaves you in ordinary room exploration. During combat, `TACTICALMAP` shows the
+visible doorways and current positions.
 
 ## Play the first movement turn
 

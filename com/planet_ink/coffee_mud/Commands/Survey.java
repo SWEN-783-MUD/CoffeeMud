@@ -68,12 +68,9 @@ public class Survey extends StdCommand
 			return false;
 		}
 
-		final StringBuilder view = new StringBuilder(L("^HTactical survey^N\n\r"));
-		view.append(TacticalEncounterText.renderTerrain(authored.layout()));
-		view.append(TacticalEncounterText.renderKnownEntrances(authored, room, mob));
-
+		final String view = TacticalEncounterText.surveyFor(mob, room, authored);
 		if((mob.location() == room) && room.isInhabitant(mob))
-			mob.tell(view.toString());
+			mob.tell(view);
 		return false;
 	}
 

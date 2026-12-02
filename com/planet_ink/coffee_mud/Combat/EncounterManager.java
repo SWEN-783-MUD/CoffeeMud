@@ -2,8 +2,10 @@ package com.planet_ink.coffee_mud.Combat;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -23,6 +25,7 @@ import com.planet_ink.coffee_mud.core.party.ExplorationContext;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Arrival;
 import com.planet_ink.coffee_mud.core.party.PartyTravel.Completed;
 import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy;
+import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /**
@@ -65,6 +68,9 @@ public class EncounterManager
 
 	/** An optional encounter-owned rule that selects a hostile NPC after travel. */
 	private Function<Completed, MOB> entryTrigger;
+
+	/** Authored posts for hostile NPCs that join the fight together. */
+	private Map<MOB, GridCoordinate> hostilePosts = Collections.emptyMap();
 
 	/** Batches already offered to the entry rule. Old reports can be collected. */
 	private final Set<Completed> checkedEntries = Collections.newSetFromMap(new WeakHashMap<Completed, Boolean>());
@@ -182,7 +188,7 @@ public class EncounterManager
 			final List<EncounterParticipant> participants = new ArrayList<EncounterParticipant>();
 			participants.add(new EncounterParticipant(player,parties.explorationContext(player)));
 			addPresentPartyMembers(participants,player,parties,Collections.<MOB>emptySet());
-			participants.add(new EncounterParticipant(target));
+			addOpeningHostiles(participants, target);
 			return registerPending(participants);
 		});
 		if(started)
@@ -300,12 +306,72 @@ public class EncounterManager
 						rejectedArrivals.add(player);
 				}
 				addPresentPartyMembers(participants,opener,parties,rejectedArrivals);
-				participants.add(new EncounterParticipant(target));
+				addOpeningHostiles(participants, target);
 				return registerPending(participants);
 			});
 			if(started)
 				beginSetup((GeneralEncounter)encounter);
 		}
+	}
+
+	/**
+	 * Configures the room's hostile group and its starting posts before a fight.
+	 * @param posts NPCs in the room with unique coordinates in the authored NPC starting area
+	 * @throws IllegalArgumentException for an invalid NPC, post or duplicate coordinate
+	 * @throws IllegalStateException if an encounter is already registered
+	 */
+	public synchronized void setTacticalHostilePosts(final Map<MOB, GridCoordinate> posts)
+	{
+		if(encounter != null)
+			throw new IllegalStateException("Cannot change posts during an encounter.");
+		final TacticalRoomLayout authored = CMLib.tacticalRooms().layoutFor(room).orElse(null);
+		final Map<MOB, GridCoordinate> copy = new LinkedHashMap<>();
+		for(final Map.Entry<MOB, GridCoordinate> entry : posts.entrySet())
+		{
+			final MOB npc = entry.getKey();
+			final GridCoordinate tile = entry.getValue();
+			if((npc == null) || !npc.isMonster() || (npc.location() != room) || !room.isInhabitant(npc)
+			|| (authored == null) || !authored.startsFor(ExplorationContext.UNKNOWN_ENTRY, true).contains(tile)
+			|| copy.containsValue(tile))
+				throw new IllegalArgumentException("Each hostile needs a unique NPC starting tile.");
+			copy.put(npc, tile);
+		}
+		hostilePosts = Collections.unmodifiableMap(copy);
+	}
+
+	/**
+	 * Reports posted occupants visible to a player exploring this room.
+	 * @param viewer character surveying the room
+	 * @return the visible, occupied posts in their authored order
+	 */
+	public synchronized Map<MOB, GridCoordinate> visibleHostilePosts(final MOB viewer)
+	{
+		if((encounter != null) || (viewer.location() != room) || !room.isInhabitant(viewer))
+			return Collections.emptyMap();
+
+		final Map<MOB, GridCoordinate> visible = new LinkedHashMap<>();
+		for(final Map.Entry<MOB, GridCoordinate> entry : hostilePosts.entrySet())
+			if(isAtHostilePost(entry.getKey()) && CMLib.flags().canBeSeenBy(entry.getKey(), viewer))
+				visible.put(entry.getKey(), entry.getValue());
+		return Collections.unmodifiableMap(visible);
+	}
+
+	private boolean isAtHostilePost(final MOB npc)
+	{
+		return (npc.location() == room) && room.isInhabitant(npc) && !npc.amDestroyed() && !npc.amDead()
+			&& (npc.curState().getHitPoints() > 0) && !EncounterHealth.isKnockedOut(npc);
+	}
+
+	private void addOpeningHostiles(final List<EncounterParticipant> participants, final MOB target)
+	{
+		if(!hostilePosts.containsKey(target))
+		{
+			participants.add(new EncounterParticipant(target));
+			return;
+		}
+		for(final MOB npc : hostilePosts.keySet())
+			if(isAtHostilePost(npc))
+				participants.add(new EncounterParticipant(npc));
 	}
 
 	// Both opening paths capture enemy recovery state before admitting outside teammates.
@@ -341,8 +407,15 @@ public class EncounterManager
 																	   final TacticalRoomLayout authored)
 	{
 		final EncounterOccupancy<EncounterParticipant> occupancy = new EncounterOccupancy<>(authored.layout());
+		// Reserve fixed posts before placing arrivals that might share a candidate tile.
 		for(final EncounterParticipant participant : participants)
-			if(!GeneralEncounter.placeAtStart(occupancy, authored, participant))
+		{
+			final GridCoordinate post = hostilePosts.get(participant.getMob());
+			if((post != null) && (occupancy.place(participant, post) != EncounterOccupancy.Placement.PLACED))
+				throw new IllegalStateException("Cannot assign the authored post for " + participant.getMob().Name());
+		}
+		for(final EncounterParticipant participant : participants)
+			if(!hostilePosts.containsKey(participant.getMob()) && !GeneralEncounter.placeAtStart(occupancy, authored, participant))
 				throw new IllegalStateException("No free tactical starting tile for " + participant.getMob().Name());
 
 		return occupancy;

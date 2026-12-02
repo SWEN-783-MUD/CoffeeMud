@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
@@ -35,7 +36,20 @@ public final class TacticalLayoutText
 	 */
 	public static List<String> renderWithMarkers(final TacticalLayout layout, final Map<GridCoordinate, Character> markers)
 	{
-		return render(layout, TacticalLayoutText::defaultSymbol, markers);
+		return renderWithMarkers(layout, markers, Collections.emptySet());
+	}
+
+	/**
+	 * Draws terrain, participant markers and doorway edges visible to the viewer.
+	 * @param layout immutable room geometry
+	 * @param markers character markers on room tiles
+	 * @param doorways visible doorway edges
+	 * @return read-only map lines without client-specific line terminators
+	 */
+	public static List<String> renderWithMarkers(final TacticalLayout layout,
+							final Map<GridCoordinate, Character> markers, final Set<GridEdge> doorways)
+	{
+		return render(layout, TacticalLayoutText::defaultSymbol, markers, doorways);
 	}
 
 	private static Character defaultSymbol(final GridTerrain terrain)
@@ -58,11 +72,11 @@ public final class TacticalLayoutText
 	 */
 	public static List<String> render(final TacticalLayout layout, final Function<GridTerrain, Character> symbol)
 	{
-		return render(layout, symbol, Collections.emptyMap());
+		return render(layout, symbol, Collections.emptyMap(), Collections.emptySet());
 	}
 
 	private static List<String> render(final TacticalLayout layout, final Function<GridTerrain, Character> symbol,
-									   final Map<GridCoordinate, Character> markers)
+									   final Map<GridCoordinate, Character> markers, final Set<GridEdge> doorways)
 	{
 		Objects.requireNonNull(layout, "layout");
 		Objects.requireNonNull(symbol, "symbol");
@@ -84,7 +98,7 @@ public final class TacticalLayoutText
 
 		for(int row = 0; row < layout.height(); row++)
 		{
-			addHorizontalWalls(layout, row, cellWidth, rowWidth, lines);
+			addHorizontalEdges(layout, row, cellWidth, rowWidth, doorways, lines);
 
 			final String label = Integer.toString(row + 1);
 			final StringBuilder line = new StringBuilder();
@@ -93,38 +107,46 @@ public final class TacticalLayoutText
 
 			for(int column = 0; column < layout.width(); column++)
 			{
-				line.append(layout.hasWall(GridEdge.at(column, row, Axis.VERTICAL)) ? '|' : ' ');
+				line.append(edgeSymbol(layout, doorways, GridEdge.at(column, row, Axis.VERTICAL), '|'));
 				final GridCoordinate tile = GridCoordinate.at(column, row);
 				line.append(layout.terrainAt(tile).map(terrain -> markers.getOrDefault(tile, symbol.apply(terrain)))
 					.orElse(Character.valueOf(' ')).charValue());
 				append(line, ' ', cellWidth - 1);
 			}
 
-			line.append(layout.hasWall(GridEdge.at(layout.width(), row, Axis.VERTICAL)) ? '|' : ' ');
+			line.append(edgeSymbol(layout, doorways, GridEdge.at(layout.width(), row, Axis.VERTICAL), '|'));
 			lines.add(withoutTrailingSpaces(line));
 		}
 
-		addHorizontalWalls(layout, layout.height(), cellWidth, rowWidth, lines);
+		addHorizontalEdges(layout, layout.height(), cellWidth, rowWidth, doorways, lines);
 		return Collections.unmodifiableList(lines);
 	}
 
-	private static void addHorizontalWalls(final TacticalLayout layout, final int row,
-										   final int cellWidth, final int rowWidth, final List<String> lines)
+	private static void addHorizontalEdges(final TacticalLayout layout, final int row,
+										   final int cellWidth, final int rowWidth, final Set<GridEdge> doorways, final List<String> lines)
 	{
 		final StringBuilder line = new StringBuilder();
 		append(line, ' ', rowWidth + 1);
 		boolean previous = false;
 		for(int column = 0; column < layout.width(); column++)
 		{
-			final boolean wall = layout.hasWall(GridEdge.at(column, row, Axis.HORIZONTAL));
-			line.append((previous || wall) ? '+' : ' ');
-			append(line, wall ? '-' : ' ', cellWidth);
-			previous = wall;
+			final char edge = edgeSymbol(layout, doorways, GridEdge.at(column, row, Axis.HORIZONTAL), '-');
+			line.append((previous || edge != ' ') ? '+' : ' ');
+			append(line, edge, cellWidth);
+			previous = edge != ' ';
 		}
 		line.append(previous ? '+' : ' ');
 		final String walls = withoutTrailingSpaces(line);
 		if(!walls.isEmpty())
 			lines.add(walls);
+	}
+
+	private static char edgeSymbol(final TacticalLayout layout, final Set<GridEdge> doorways,
+								   final GridEdge edge, final char wall)
+	{
+		if(doorways.contains(edge))
+			return '=';
+		return layout.hasWall(edge) ? wall : ' ';
 	}
 
 	private static void append(final StringBuilder text, final char value, final int count)

@@ -12,7 +12,6 @@ import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
-import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.Combat.TacticalTextUpdates;
 import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
@@ -87,10 +86,8 @@ public class GuardroomEncounterTest extends StdTest
 			try(TestPlayer alice = new TestPlayer("Alice" + suffix, westHall);
 				TestPlayer bob = new TestPlayer("Bob" + suffix, westHall))
 			{
-				final String survey = checkSurvey(manager, bob, guard, westHall);
+				checkSurvey(manager, bob, guard, westHall);
 				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard, guardroom.tasks);
-				check(survey.contains(plainText(TacticalEncounterText.renderTerrain(layout))),
-					"Survey and combat must use the same terrain, walls and coordinates");
 				checkManualOpening(manager, alice, bob, guard, southHall, layout);
 				checkRescue(guardroom, alice, bob, westHall);
 				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
@@ -116,7 +113,7 @@ public class GuardroomEncounterTest extends StdTest
 		}
 	}
 
-	private static String checkSurvey(final EncounterManager manager, final TestPlayer bob, final MOB guard,
+	private static void checkSurvey(final EncounterManager manager, final TestPlayer bob, final MOB guard,
 									  final Room westHall)
 	{
 		check(bob.command("SURVEY").contains("no tactical layout"), "An unassigned room should offer LOOK instead");
@@ -132,8 +129,9 @@ public class GuardroomEncounterTest extends StdTest
 			"The combat map should tell exploring players how to view the room layout");
 		final String survey = plainText(bob.command("SURVEY"));
 		check(survey.contains("Tactical survey") && survey.contains("A B C D E")
-			&& survey.contains("1  . .|. . .") && survey.contains("2  . . # . .") && survey.contains("3  . T . . .")
-			&& survey.contains("West: A2, A3, A1, A4") && survey.contains("South: C4, D4, B4, E4"),
+			&& survey.contains("1  . .|. . .") && survey.contains("2 =. . # . .") && survey.contains("3  . T . . .")
+			&& survey.contains("West to West Hall (beside A2)") && survey.contains("South to South Hall (beside C4)")
+			&& survey.contains("Possible starts from the west doorway: A2, A3, A1, A4") && !survey.contains("C4, D4"),
 			"The empty room survey should show its terrain, wall and both entrances: " + survey);
 		final ExplorationContext after = CMLib.parties().explorationContext(bob.getMob());
 		check(manager.getEncounter() == null && !bob.getMob().isInCombat() && bob.getMob().location() == room
@@ -147,7 +145,7 @@ public class GuardroomEncounterTest extends StdTest
 		try
 		{
 			final String hiddenExit = bob.command("SURVEY");
-			check(hiddenExit.contains("West: A2") && !hiddenExit.contains("South:"),
+			check(hiddenExit.contains("West to West Hall (beside A2)") && !hiddenExit.contains("South to "),
 				"Survey must hide the coordinates of a concealed exit");
 		}
 		finally
@@ -160,6 +158,7 @@ public class GuardroomEncounterTest extends StdTest
 		guard.basePhyStats().setDisposition(originalGuardDisposition | PhyStats.IS_INVISIBLE);
 		guard.recoverPhyStats();
 		room.bringMobHere(guard, false);
+		manager.setTacticalHostilePosts(Collections.singletonMap(guard, GridCoordinate.parse("E2")));
 		try
 		{
 			check(!CMLib.flags().canBeSeenBy(guard, bob.getMob()) && survey.equals(plainText(bob.command("SURVEY"))),
@@ -171,12 +170,11 @@ public class GuardroomEncounterTest extends StdTest
 			guard.recoverPhyStats();
 		}
 		check(bob.command("LOOK").contains("A guard stands here"), "LOOK should still describe visible creatures");
-		check(survey.equals(plainText(bob.command("SURVEY"))), "Survey should remain a terrain-only view");
+		check(bob.command("SURVEY").contains("Guard [E2]"), "Survey should show the guard at its visible post");
 
 		bob.command("WEST");
 		check(bob.getMob().location() == westHall && manager.getEncounter() == null,
 			"Bob should be free to leave after surveying");
-		return survey;
 	}
 
 	private static String plainText(final String output)
@@ -237,7 +235,7 @@ public class GuardroomEncounterTest extends StdTest
 		final String map = alice.command("TACTICALMAP");
 		check(map.contains("Tactical map") && map.contains("A B C D E") && map.contains("You [A2]")
 			&& map.contains("Sight: Full Board") && map.contains("Guard [E2]") && map.contains("Your turn")
-			&& map.contains("Actions: 3") && map.contains("West: A2") && map.contains("South: C4"),
+			&& map.contains("Actions: 3") && map.contains("West to West Hall (beside A2)") && map.contains("South to South Hall (beside C4)"),
 			"The starting map should show the opener, guard, and action pool: " + map);
 
 		final Session session = alice.getMob().session();
@@ -286,7 +284,7 @@ public class GuardroomEncounterTest extends StdTest
 
 		final String throughAlly = alice.command("STRIDE", "A4");
 		check(throughAlly.contains("Stride to A4 (10 ft)") && throughAlly.contains("You [A4]")
-			&& throughAlly.contains("Sight: Limited") && throughAlly.contains("2  . . # . 3") && throughAlly.contains("Guard [E2]")
+			&& throughAlly.contains("Sight: Limited") && throughAlly.contains("2 =. . # . 3") && throughAlly.contains("Guard [E2]")
 			&& throughAlly.contains("Turn: " + bob.getMob().name(alice.getMob())),
 			"The third Stride should reveal the guard, cross the ally, and hand off the turn: " + throughAlly);
 		checkResources(encounter, leader, "A4", 0, 2);
@@ -359,7 +357,7 @@ public class GuardroomEncounterTest extends StdTest
 		try
 		{
 			final String map = viewer.command("TACTICALMAP");
-			check(map.contains("West: A2") && !map.contains("South:"),
+			check(map.contains("West to West Hall (beside A2)") && !map.contains("South to "),
 				"A concealed entrance should be excluded from the combat map");
 			checkBrowserMap(viewer, map);
 		}
@@ -376,7 +374,7 @@ public class GuardroomEncounterTest extends StdTest
 		final EncounterParticipant guard = encounter.getParticipants().get(2);
 		final MOB guardMob = guard.getMob();
 		final String limited = alice.command("TACTICALMAP", "LIMITED");
-		check(limited.contains("Sight: Limited") && limited.contains("2  @ . # . .") && !limited.contains("Guard")
+		check(limited.contains("Sight: Limited") && limited.contains("2 =@ . # . .") && !limited.contains("Guard")
 			&& limited.contains("You [A2]") && limited.contains("Actions: 3"),
 			"Limited sight should hide the screened guard from the grid and legend: " + limited);
 		checkBrowserMap(alice, limited);
@@ -391,7 +389,7 @@ public class GuardroomEncounterTest extends StdTest
 		checkResources(encounter, mover, "A2", 3, 0);
 
 		final String full = alice.command("TACTICALMAP", "FULL");
-		check(full.contains("Sight: Full Board") && full.contains("2  @ . # . 3") && full.contains("Guard [E2]"),
+		check(full.contains("Sight: Full Board") && full.contains("2 =@ . # . 3") && full.contains("Guard [E2]"),
 			"Full Board should restore the same guard marker and legend entry: " + full);
 		checkBrowserMap(alice, full);
 		check(encounter.meleeTerrain(mover, guard).orElse(null) == TacticalMelee.Result.BLOCKED,
@@ -627,11 +625,11 @@ public class GuardroomEncounterTest extends StdTest
 		try(TestPlayer explorer = new TestPlayer("Default" + suffix, westHall))
 		{
 			final String survey = explorer.command("SURVEY");
-			check(survey.contains("East: G4") && !survey.contains("West:") && !survey.contains("South:"),
-				"The default survey should list only entrance areas with visible exits");
+			check(survey.contains("East to Guardroom (beside G4)") && !survey.contains("West to ") && !survey.contains("South to "),
+				"The default survey should label only visible exits");
 
 			final String opening = explorer.command("KILL", "Guard");
-			check(opening.contains("Tactical map") && opening.contains("East: G4"),
+			check(opening.contains("Tactical map") && opening.contains("East to Guardroom (beside G4)"),
 				"A default layout should show its visible entrance when combat opens");
 			final EncounterManager manager = westHall.getEncounterManager();
 			final GeneralEncounter encounter = (GeneralEncounter)manager.getEncounter();
@@ -658,6 +656,7 @@ public class GuardroomEncounterTest extends StdTest
 		rejectLayout("terrain=../.\narrivals=A1\nnpcs=B1", "rows");
 		rejectLayout("terrain=.#\narrivals=A1\nnpcs=A1\nentry.west=B1", "B1");
 		rejectLayout("terrain=..\narrivals=A1\nnpcs=A1\nwalls=A1:C1", "edge");
+		rejectLayout("terrain=..\narrivals=A1\nnpcs=B1\ndoor.west=B1", "door.west");
 	}
 
 	private static void rejectLayout(final String source, final String errorText)
