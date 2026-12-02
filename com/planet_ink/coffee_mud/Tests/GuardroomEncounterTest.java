@@ -121,8 +121,9 @@ public class GuardroomEncounterTest extends StdTest
 		check(bob.command("NORTH").contains("can't go that way") && bob.getMob().location() == westHall,
 			"An invalid direction should leave Bob in the hall");
 		final Room room = manager.getRoom();
-		check(bob.command("EAST").contains("Guardroom") && bob.getMob().location() == room,
-			"Ordinary movement should show the destination room and update Bob's room");
+		final String arrival = bob.command("EAST");
+		check(arrival.contains("Guardroom") && bob.getMob().location() == room,
+			"Ordinary movement should show the destination room and update Bob's room: " + arrival);
 
 		final ExplorationContext approach = CMLib.parties().explorationContext(bob.getMob());
 		final double actions = bob.getMob().actions();
@@ -562,7 +563,8 @@ public class GuardroomEncounterTest extends StdTest
 		checkPlacement(encounter, 2, bob.getMob(), Directions.WEST, "A2");
 		room.tasks.get(nextTask).run();
 		check(bob.command("STRIDE", "A3").contains("Stride to A3")
-			&& bob.command("TACTICALMAP").contains(originalTile.label() + "] (#1) (unconscious)"),
+			&& bob.command("TACTICALMAP").contains(originalTile.label() + "] (#1) | 0/"
+				+ alice.getMob().maxState().getHitPoints() + " HP (unconscious)"),
 			"The rescuer should be able to act on the grid while the fallen player keeps their tile");
 
 		final String afterRescue = alice.command("TACTICALMAP");

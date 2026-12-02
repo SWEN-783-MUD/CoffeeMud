@@ -4,13 +4,15 @@ package com.planet_ink.coffee_mud.core.tactical;
 public final class GridTerrain
 {
 	/** Open floor. */
-	public static final GridTerrain FLOOR = new GridTerrain("floor", false, false, false);
+	public static final GridTerrain FLOOR = new GridTerrain("floor", "Floor", '.', false, false, false);
 	/** Furniture such as a low table. */
-	public static final GridTerrain LOW_OBSTACLE = new GridTerrain("low-obstacle", true, false, false);
+	public static final GridTerrain LOW_OBSTACLE = new GridTerrain("low-obstacle", "Low obstacle", 'T', true, false, false);
 	/** Solid structures such as a pillar. */
-	public static final GridTerrain SOLID_OBSTACLE = new GridTerrain("solid-obstacle", true, true, true);
+	public static final GridTerrain SOLID_OBSTACLE = new GridTerrain("solid-obstacle", "Solid obstacle", '#', true, true, true);
 
 	private final String id;
+	private final String displayName;
+	private final char symbol;
 	private final boolean blocksMovement;
 	private final boolean blocksSight;
 	private final boolean blocksMelee;
@@ -26,9 +28,28 @@ public final class GridTerrain
 	public GridTerrain(final String id, final boolean blocksMovement, final boolean blocksSight,
 					   final boolean blocksMelee)
 	{
+		this(id, id, '?', blocksMovement, blocksSight, blocksMelee);
+	}
+
+	/**
+	 * Defines a terrain type with its map label, glyph, and independent spatial rules.
+	 * @param id the stable terrain identifier
+	 * @param displayName the name shown in the terrain legend
+	 * @param symbol the fixed-width map character
+	 * @param blocksMovement whether movement is blocked
+	 * @param blocksSight whether sight is blocked
+	 * @param blocksMelee whether melee paths are blocked
+	 */
+	public GridTerrain(final String id, final String displayName, final char symbol,
+					   final boolean blocksMovement, final boolean blocksSight, final boolean blocksMelee)
+	{
 		if((id == null) || id.trim().isEmpty())
 			throw new IllegalArgumentException("Terrain requires an identifier");
+		if((displayName == null) || displayName.trim().isEmpty())
+			throw new IllegalArgumentException("Terrain requires a display name");
 		this.id = id;
+		this.displayName = displayName;
+		this.symbol = symbol;
 		this.blocksMovement = blocksMovement;
 		this.blocksSight = blocksSight;
 		this.blocksMelee = blocksMelee;
@@ -38,6 +59,18 @@ public final class GridTerrain
 	public String id()
 	{
 		return id;
+	}
+
+	/** @return the name shown in the terrain legend */
+	public String displayName()
+	{
+		return displayName;
+	}
+
+	/** @return the fixed-width map character */
+	public char symbol()
+	{
+		return symbol;
 	}
 
 	/** @return whether ordinary movement is blocked */

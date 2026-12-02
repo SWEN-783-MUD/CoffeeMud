@@ -196,7 +196,7 @@ public class TacticalAcceptanceTest extends StdTest
 	{
 		final String map = alice.command("TACTICALMAP");
 		check(map.contains("Sight: Limited") && map.contains("Guard [D2] (#4)") && map.contains("Guard [E1] (#5)"),
-			"Limited by default should still show two distinct visible guards");
+			"Limited by default should still show two distinct visible guards: " + map);
 		check(map.contains("C  " + carol.getMob().name(alice.getMob()) + " [F2]")
 			&& carol.command("TACTICALMAP").contains("A  " + alice.getMob().name(carol.getMob()) + " [A2]"),
 			"Allies should have consistent letters and occupants should not block sight along the corridor");
@@ -240,12 +240,15 @@ public class TacticalAcceptanceTest extends StdTest
 		bob.getMob().recoverPhyStats();
 		final TacticalTextUpdates updates = new TacticalTextUpdates();
 		updates.poll(alice.getMob());
+		final int allyHp = alice.getMob().curState().getHitPoints();
+		final String allyHealth = allyHp + "/" + alice.getMob().maxState().getHitPoints() + " HP";
+		final String downedHealth = "0/" + bob.getMob().maxState().getHitPoints() + " HP (unconscious)";
 		bob.getMob().curState().setHitPoints(0);
 		manager.continueTurns(encounter);
 		check(EncounterHealth.isKnockedOut(bob.getMob()), "The manager should record the player's knockout");
 		check(updates.poll(alice.getMob()).contains("fell unconscious"), "Visible knockout should reach scrolling text");
 		final String unconsciousMap = alice.command("TACTICALMAP");
-		check(unconsciousMap.contains("[B2] (#2) (unconscious)") && unconsciousMap.contains("Guard [D2] (#4)"),
+		check(unconsciousMap.contains("[B2] (#2) | " + downedHealth) && unconsciousMap.contains("Guard [D2] (#4)"),
 			"A knocked-out ally keeps their marker and does not block sight");
 		check(alice.command("STRIDE", "B2").contains("already on B2"),
 			"An unconscious ally should still block a Stride's destination");
@@ -256,9 +259,12 @@ public class TacticalAcceptanceTest extends StdTest
 			"The fixture should put the ally alongside an enemy at the next diagonal");
 		check(alice.command("STRIDE", "D3").contains("Stride to D3 (5 ft)"),
 			"The unconscious ally should provide diagonal clearance beside the guard");
+		alice.getMob().curState().setHitPoints(allyHp + 1);
 		final String frozen = bob.command("TACTICALMAP", "LIMITED");
+		alice.getMob().curState().setHitPoints(allyHp);
 		check(frozen.contains("Unconscious | Last visible map") && frozen.contains("Sight: Full Board")
-			&& frozen.contains(alice.getMob().name(bob.getMob()) + " [A2]") && frozen.contains("You [B2] (unconscious)")
+			&& frozen.contains(alice.getMob().name(bob.getMob()) + " [A2] (#1) | " + allyHealth)
+			&& frozen.contains("You [B2] | " + downedHealth)
 			&& !frozen.contains("Actions:"),
 			"The read-only map should keep the knockout snapshot and ignore later positions and sight-mode changes");
 		check(EncounterHealth.recoverPlayer(bob.getMob()), "The fixture should recover the confirmed knockout");
@@ -283,7 +289,8 @@ public class TacticalAcceptanceTest extends StdTest
 		check(updates.poll(carol.getMob()).contains("Guard [#4] was defeated"), "A permitted defeat should reach scrolling text");
 
 		final String map = alice.command("TACTICALMAP");
-		check(map.contains("Guard [D2] (#4) (defeated)") && map.contains("2  . . . . . C"),
+		check(map.contains("Guard [D2] (#4) | 0/" + guard.getMob().maxState().getHitPoints() + " HP (defeated)")
+			&& map.contains("2  . . . . . C"),
 			"The defeated enemy should appear in the legend without a blocking marker");
 		check(alice.command("TACTICALMAP", "#4").contains("can't see a combatant"),
 			"A defeated enemy should be unavailable as a tactical target");

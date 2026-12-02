@@ -281,7 +281,9 @@ public class GeneralEncounter implements Encounter
 			final ParticipantStatus status = defeated.containsKey(participant) ? ParticipantStatus.DEFEATED
 				: (unconscious.containsKey(participant) ? ParticipantStatus.UNCONSCIOUS : ParticipantStatus.PRESENT);
 			final boolean self = participant == observer;
-			visible.add(new Combatant(slot, self, self ? '@' : marker, character.name(viewer), tile, status));
+			final int hp = status == ParticipantStatus.PRESENT ? Math.max(0, character.curState().getHitPoints()) : 0;
+			visible.add(new Combatant(slot, self, self ? '@' : marker, character.name(viewer), tile, status,
+				hp, character.maxState().getHitPoints()));
 		}
 		return visible;
 	}

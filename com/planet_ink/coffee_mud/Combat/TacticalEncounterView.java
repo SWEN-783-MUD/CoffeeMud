@@ -32,7 +32,7 @@ public final class TacticalEncounterView
 		DEFEATED
 	}
 
-	/** The visible name, marker, and tile of a participant. */
+	/** The visible identity, tile, and health snapshot of a participant. */
 	public static final class Combatant
 	{
 		private final int rosterSlot;
@@ -41,9 +41,11 @@ public final class TacticalEncounterView
 		private final String name;
 		private final GridCoordinate tile;
 		private final ParticipantStatus status;
+		private final int hitPoints;
+		private final int maxHitPoints;
 
 		Combatant(final int rosterSlot, final boolean viewer, final char marker, final String name, final GridCoordinate tile,
-				  final ParticipantStatus status)
+				  final ParticipantStatus status, final int hitPoints, final int maxHitPoints)
 		{
 			this.rosterSlot = rosterSlot;
 			this.viewer = viewer;
@@ -51,6 +53,8 @@ public final class TacticalEncounterView
 			this.name = name;
 			this.tile = tile;
 			this.status = status;
+			this.hitPoints = hitPoints;
+			this.maxHitPoints = maxHitPoints;
 		}
 
 		/** @return the participant's map and legend marker */
@@ -72,7 +76,7 @@ public final class TacticalEncounterView
 
 		Combatant unconscious()
 		{
-			return new Combatant(rosterSlot, viewer, marker, name, tile, ParticipantStatus.UNCONSCIOUS);
+			return new Combatant(rosterSlot, viewer, marker, name, tile, ParticipantStatus.UNCONSCIOUS, 0, maxHitPoints);
 		}
 
 		/** @return the name the viewer is allowed to read */
@@ -97,6 +101,18 @@ public final class TacticalEncounterView
 		public ParticipantStatus status()
 		{
 			return status;
+		}
+
+		/** @return current HP when the view was captured */
+		public int hitPoints()
+		{
+			return hitPoints;
+		}
+
+		/** @return maximum HP when the view was captured */
+		public int maxHitPoints()
+		{
+			return maxHitPoints;
 		}
 
 		/** @return whether this participant is the viewer */

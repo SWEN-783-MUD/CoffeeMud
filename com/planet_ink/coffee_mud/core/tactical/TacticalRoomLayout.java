@@ -5,6 +5,7 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +38,7 @@ public final class TacticalRoomLayout
 
 	/**
 	 * Reads a properties document with slash-separated terrain rows, optional
-	 * walls, optional doorway tiles, and ordered starting areas for directional arrivals, other arrivals,
+	 * tile definitions, walls, doorway tiles, and ordered starting areas for directional arrivals, other arrivals,
 	 * and NPCs. Every starting coordinate must be a walkable tile.
 	 * @param source the authored room text
 	 * @return a validated room layout and its starting areas
@@ -72,7 +73,8 @@ public final class TacticalRoomLayout
 				doorways.put(Integer.valueOf(direction), tile);
 			}
 			else
-			if(!"terrain".equals(key) && !"walls".equals(key) && !"arrivals".equals(key) && !"npcs".equals(key))
+			if(!key.startsWith("tile.") && !"terrain".equals(key) && !"walls".equals(key)
+			&& !"arrivals".equals(key) && !"npcs".equals(key))
 				throw new IllegalArgumentException("Unknown tactical room property " + key);
 		}
 
@@ -150,6 +152,7 @@ public final class TacticalRoomLayout
 
 	private static TacticalLayout readLayout(final Properties properties)
 	{
+		final Map<Character, GridTerrain> palette = readPalette(properties);
 		final String[] rows = properties.getProperty("terrain", "").trim().split("/", -1);
 		final int width = rows[0].length();
 		final TacticalLayout.Builder builder = TacticalLayout.builder(width, rows.length);
@@ -163,7 +166,12 @@ public final class TacticalRoomLayout
 			{
 				final char symbol = rows[row].charAt(column);
 				if(symbol != '_')
-					builder.tile(GridCoordinate.at(column, row), readTerrain(symbol));
+				{
+					final GridTerrain terrain = palette.get(Character.valueOf(symbol));
+					if(terrain == null)
+						throw new IllegalArgumentException("Unknown terrain symbol " + symbol);
+					builder.tile(GridCoordinate.at(column, row), terrain);
+				}
 			}
 		}
 
@@ -182,19 +190,50 @@ public final class TacticalRoomLayout
 		return builder.build();
 	}
 
-	private static GridTerrain readTerrain(final char symbol)
+	private static Map<Character, GridTerrain> readPalette(final Properties properties)
 	{
-		switch(symbol)
+		final Map<Character, GridTerrain> palette = new HashMap<>();
+		final Map<String, GridTerrain> profiles = new HashMap<>();
+		for(final GridTerrain terrain : new GridTerrain[] {GridTerrain.FLOOR, GridTerrain.LOW_OBSTACLE, GridTerrain.SOLID_OBSTACLE})
 		{
-		case '.':
-			return GridTerrain.FLOOR;
-		case 'T':
-			return GridTerrain.LOW_OBSTACLE;
-		case '#':
-			return GridTerrain.SOLID_OBSTACLE;
-		default:
-			throw new IllegalArgumentException("Unknown terrain symbol " + symbol);
+			palette.put(Character.valueOf(terrain.symbol()), terrain);
+			profiles.put(terrain.id(), terrain);
 		}
+
+		for(final String key : properties.stringPropertyNames())
+		{
+			if(!key.startsWith("tile."))
+				continue;
+			if(key.length() != 6)
+				throw new IllegalArgumentException(key + " must name exactly one tile symbol");
+			final char symbol = key.charAt(5);
+
+			// T is the existing table glyph. Other letters and digits can mark combatants.
+			if((symbol <= ' ') || (symbol > '~') || ((symbol != 'T') && Character.isLetterOrDigit(symbol))
+			|| "_|-=+@*?\\/^".indexOf(symbol) >= 0)
+				throw new IllegalArgumentException("Reserved tile symbol " + symbol);
+
+			final String[] fields = properties.getProperty(key).split("\\|", -1);
+			if(fields.length != 3)
+				throw new IllegalArgumentException(key + " requires an identifier, name, and terrain profile");
+			final String id = fields[0].trim();
+			final String name = fields[1].trim();
+			if(!id.matches("[a-z][a-z0-9-]*") || name.isEmpty() || name.chars().anyMatch(Character::isISOControl)
+			|| name.indexOf('^') >= 0)
+				throw new IllegalArgumentException(key + " requires a lowercase identifier and a plain display name");
+			final GridTerrain profile = profiles.get(fields[2].trim());
+			if(profile == null)
+				throw new IllegalArgumentException("Unknown terrain profile for " + key + ": " + fields[2].trim());
+
+			palette.put(Character.valueOf(symbol), new GridTerrain(id, name, symbol,
+				profile.blocksMovement(), profile.blocksSight(), profile.blocksMelee()));
+		}
+
+		final Set<String> ids = new HashSet<>();
+		for(final GridTerrain terrain : palette.values())
+			if(!ids.add(terrain.id()))
+				throw new IllegalArgumentException("Duplicate terrain identifier " + terrain.id());
+		return palette;
 	}
 
 	private static int entryDirection(final String property)

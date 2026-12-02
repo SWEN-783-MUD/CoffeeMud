@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 import com.planet_ink.coffee_mud.core.MiniJSON.JSONObject;
@@ -19,8 +20,7 @@ public final class TacticalLayoutText
 	}
 
 	/**
-	 * Draws a north-up map with default symbols. Floor is a dot, a low obstacle
-	 * is a T, a solid obstacle is a #, and an unfamiliar terrain type is a ?.
+	 * Draws a north-up map with the symbols defined by its terrain.
 	 * @param layout the room layout to draw
 	 * @return read-only map lines without client-specific line terminators
 	 */
@@ -55,13 +55,20 @@ public final class TacticalLayoutText
 
 	private static Character defaultSymbol(final GridTerrain terrain)
 	{
-		if(GridTerrain.FLOOR.id().equals(terrain.id()))
-			return Character.valueOf('.');
-		if(GridTerrain.LOW_OBSTACLE.id().equals(terrain.id()))
-			return Character.valueOf('T');
-		if(GridTerrain.SOLID_OBSTACLE.id().equals(terrain.id()))
-			return Character.valueOf('#');
-		return Character.valueOf('?');
+		return Character.valueOf(terrain.symbol());
+	}
+
+	/**
+	 * Lists the terrain symbols present on this board, in a stable display order.
+	 * @param layout the room layout shown by the view
+	 * @return one definition per visible terrain symbol
+	 */
+	public static List<GridTerrain> legendTerrain(final TacticalLayout layout)
+	{
+		final Map<Character, GridTerrain> entries = new TreeMap<>();
+		for(final GridTerrain terrain : layout.tiles().values())
+			entries.putIfAbsent(Character.valueOf(terrain.symbol()), terrain);
+		return new ArrayList<>(entries.values());
 	}
 
 	/**

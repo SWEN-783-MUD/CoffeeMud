@@ -11,6 +11,7 @@ import com.planet_ink.coffee_mud.core.tactical.GridEdge.Axis;
 import com.planet_ink.coffee_mud.core.tactical.GridTerrain;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
+import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
 
 /** Exercises the shared coordinate and layout contract through authored maps. */
 public class TacticalLayoutTest extends StdTest
@@ -37,6 +38,7 @@ public class TacticalLayoutTest extends StdTest
 		{
 			checkGuardroom();
 			checkIrregularShapeAndSnapshots();
+			checkRoomPalette();
 			checkInvalidInput();
 			return null;
 		}
@@ -105,6 +107,29 @@ public class TacticalLayoutTest extends StdTest
 			"Extending a builder should create an independent snapshot with its custom terrain.");
 		check(TacticalLayoutText.render(edited, terrain -> Character.valueOf(terrain == mist ? '~' : '.'))
 				.get(1).equals("1  . ~"), "A caller can supply a symbol for new terrain without changing layout code.");
+	}
+
+	private static void checkRoomPalette()
+	{
+		final String source = "terrain=.T%%_\narrivals=A1\nnpcs=A1\n"
+			+ "tile.T=oak-table|Oak table|low-obstacle\n"
+			+ "tile.%=supply-crate|Supply crate|low-obstacle\n"
+			+ "tile.#=pillar|Stone pillar|solid-obstacle\n";
+		final TacticalLayout layout = TacticalRoomLayout.parse(source).layout();
+		final GridTerrain table = layout.terrainAt(GridCoordinate.parse("B1")).get();
+		final GridTerrain crate = layout.terrainAt(GridCoordinate.parse("C1")).get();
+		check(table.blocksMovement() && crate.blocksMovement() && !table.blocksSight() && !crate.blocksSight()
+			&& !table.blocksMelee() && !crate.blocksMelee(), "Named tiles should inherit the same low obstacle rules");
+		check(TacticalLayoutText.render(layout).get(1).equals("1  . T % %")
+			&& TacticalLayoutText.legendTerrain(layout).equals(Arrays.asList(crate, GridTerrain.FLOOR, table))
+			&& table.displayName().equals("Oak table") && crate.displayName().equals("Supply crate"),
+			"Only used terrain should appear in the legend, with a distinct glyph and name for each type");
+		reject(() -> TacticalRoomLayout.parse(source + "tile.A=ambiguous|Ambiguous|floor"),
+			"A tile definition should reject a combatant marker");
+		reject(() -> TacticalRoomLayout.parse(source + "tile.@=ambiguous|Ambiguous|floor"),
+			"A tile definition should reject the self marker");
+		reject(() -> TacticalRoomLayout.parse(source + "tile.~=wave|Wave|unknown"),
+			"A tile definition should require a known terrain profile");
 	}
 
 	private static void checkInvalidInput()

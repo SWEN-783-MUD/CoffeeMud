@@ -1,5 +1,6 @@
 package com.planet_ink.coffee_mud.Combat;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +22,7 @@ import com.planet_ink.coffee_mud.core.Directions;
 import com.planet_ink.coffee_mud.core.party.ExplorationContext;
 import com.planet_ink.coffee_mud.core.tactical.GridCoordinate;
 import com.planet_ink.coffee_mud.core.tactical.GridEdge;
+import com.planet_ink.coffee_mud.core.tactical.GridTerrain;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayout;
 import com.planet_ink.coffee_mud.core.tactical.TacticalLayoutText;
 import com.planet_ink.coffee_mud.core.tactical.TacticalRoomLayout;
@@ -164,7 +166,7 @@ public final class TacticalEncounterText
 		public String text()
 		{
 			final StringBuilder out = new StringBuilder(heading);
-			appendTerrain(out, TacticalLayoutText.renderWithMarkers(layout, markers, doors));
+			appendTerrain(out, TacticalLayoutText.renderWithMarkers(layout, markers, doors), legendFor(layout, doors, "| -"));
 			return out.append(details).toString().trim();
 		}
 
@@ -184,7 +186,7 @@ public final class TacticalEncounterText
 				packet.append(",\"details\":");
 				appendWireText(packet, details.trim());
 				packet.append(",\"legend\":");
-				appendWireText(packet, CMLib.lang().L(". Floor   T Low obstacle   # Solid obstacle   \u2501 Wall   = Doorway"));
+				appendWireText(packet, legendFor(layout, doors, "\u2501"));
 				packet.append(",\"board\":").append(TacticalLayoutText.board(layout, markers, doors));
 			}
 			return packet.append('}').toString();
@@ -215,7 +217,7 @@ public final class TacticalEncounterText
 	public static String renderTerrain(final TacticalLayout layout)
 	{
 		final StringBuilder out = new StringBuilder();
-		appendTerrain(out, TacticalLayoutText.render(layout));
+		appendTerrain(out, TacticalLayoutText.render(layout), legendFor(layout, Collections.emptySet(), "| -"));
 		return out.toString();
 	}
 
@@ -315,6 +317,8 @@ public final class TacticalEncounterText
 				roster.append(CMLib.lang().L("   @x1 [@x2]", name, combatant.tile().label()));
 			if(!combatant.isViewer())
 				roster.append(" (").append(combatant.selector()).append(')');
+			roster.append(CMLib.lang().L(" | @x1/@x2 HP", Integer.toString(combatant.hitPoints()),
+				Integer.toString(combatant.maxHitPoints())));
 
 			switch(combatant.status())
 			{
@@ -358,10 +362,22 @@ public final class TacticalEncounterText
 		return new Display(view.layout(), markers, doorways.edges, heading.toString(), out.toString());
 	}
 
-	private static void appendTerrain(final StringBuilder out, final List<String> lines)
+	private static String legendFor(final TacticalLayout layout, final Set<GridEdge> doors, final String wallSymbol)
+	{
+		final StringJoiner legend = new StringJoiner("   ");
+		for(final GridTerrain terrain : TacticalLayoutText.legendTerrain(layout))
+			legend.add(CMLib.lang().L("@x1 @x2", String.valueOf(terrain.symbol()), CMLib.lang().L(terrain.displayName())));
+		if(!layout.walls().isEmpty())
+			legend.add(CMLib.lang().L("@x1 Wall", wallSymbol));
+		if(!doors.isEmpty())
+			legend.add(CMLib.lang().L("= Doorway"));
+		return legend.toString();
+	}
+
+	private static void appendTerrain(final StringBuilder out, final List<String> lines, final String legend)
 	{
 		for(final String line : lines)
 			out.append(line).append("\n\r");
-		out.append(CMLib.lang().L("\n\r. Floor   T Low obstacle   # Solid obstacle   | - Wall   = Doorway\n\r"));
+		out.append("\n\r").append(legend).append("\n\r");
 	}
 }

@@ -160,6 +160,13 @@ must reference walkable tiles. Optional `door.west` and `door.south` entries
 give the map a doorway edge separate from the list of starting squares.
 The tile must be walkable and open on that exterior edge. Replace `west`
 or `south` with the appropriate cardinal direction.
+
+Use `tile.<symbol>=<id>|<display name>|<profile>` to name a tile type in a
+room. The profiles are `floor`, `low-obstacle`, and `solid-obstacle`.
+For example, `tile.T=oak-table|Oak table|low-obstacle` names the table and
+`tile.~=water|Water|low-obstacle` defines impassable water that allows sight.
+The legend lists the terrain used in the room. Use a single printable
+ASCII symbol distinct from character markers, walls, doors, and `_`.
 The guardroom example uses a single room ID. The assignment manifest
 below can map additional rooms.
 
@@ -298,6 +305,8 @@ clients use the same viewer-permitted state in their text maps.
 
 The board uses `@` for you and capital letters for allies. Enemies use
 their encounter IDs as markers, with `#` added to the ID in the legend.
+The combat legend shows current and maximum HP for each combatant in
+the viewer's map. The last visible map freezes those values at knockout.
 Use `TACTICALMAP #3` for a visible combatant's name and coordinate or
 `STRIKE #3` to attack that opponent. Movement and visibility changes
 preserve the identifiers. A name shortcut such as `STRIKE Guard` works

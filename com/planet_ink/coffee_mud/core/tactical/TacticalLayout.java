@@ -99,7 +99,8 @@ public final class TacticalLayout
 		return tiles;
 	}
 
-	Set<GridEdge> walls()
+	/** @return the immutable set of authored wall edges */
+	public Set<GridEdge> walls()
 	{
 		return walls;
 	}
