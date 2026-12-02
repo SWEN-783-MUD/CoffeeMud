@@ -4,6 +4,7 @@ import com.planet_ink.coffee_mud.Libraries.interfaces.PFMathLibrary;
 import com.planet_ink.coffee_mud.core.CMLib;
 
 import java.util.ArrayList;
+import java.util.Map;
 
 public class PFMath extends StdLibrary implements PFMathLibrary {
     @Override
@@ -22,9 +23,28 @@ public class PFMath extends StdLibrary implements PFMathLibrary {
     }
 
 
+    /**
+     * TODO: In the future, there is potential usefulness for an attack/spell class that
+     *  can contain relevant information such as its damage rolls and damage type
+     * TODO: Add logic to differentiate between melee, ranged, and spell attacks, potentially
+     *  in a different, higher method that calls this one
+     * TODO: Maybe add logic to return if an attack is resisted or immuned, or maybe
+     *  leave that to the encounter
+     *
+     *  TODO ASAP: After reading up on pathfinder rules,
+     *   immunities, weaknesses, and resistances need to be handled differently
+     * As is, this function only calculates damage done to a particular enemy based on a roll
+     *  and its weaknesses/resistances
+     * This function does not handle defensive saves against spells
+     *
+     */
     @Override
-    public int combatDamage() {
-        return 0;
+    public int combatDamage(int damageRoll, int modifier,
+                            DamageType type, Map<DamageType,Float> IWR) {
+        int totalDamage = damageRoll + modifier;
+        if (IWR.containsKey(type)) totalDamage *= IWR.get(type);
+
+        return totalDamage;
     }
 
     /**

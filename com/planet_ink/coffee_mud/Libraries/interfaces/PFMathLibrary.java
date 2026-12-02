@@ -1,11 +1,14 @@
 package com.planet_ink.coffee_mud.Libraries.interfaces;
 
 
+import com.planet_ink.coffee_mud.Libraries.DamageType;
 import com.planet_ink.coffee_mud.Libraries.DegreeOfSuccess;
 import com.planet_ink.coffee_mud.Libraries.Die;
 import com.planet_ink.coffee_mud.Libraries.RollResult;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Map;
 
 /**
  * PFMathLibrary contains functions useful/required for implementing
@@ -28,9 +31,15 @@ public interface PFMathLibrary extends CMLibrary{
 
     /**
      * Calculates combat damage done to an encounter participant
+     * @param damageRoll the rolled attack damage
+     * @param modifier the sum-total modifier to be added to the attack
+     * @param type the type of damage being applied
+     * @param IWR a list of damage types and whether the targeted creature
+     *             resists, is weak to, or is immune to them.
      * @return
      */
-    public int combatDamage();
+    public int combatDamage(int damageRoll, int modifier,
+                            DamageType type, Map<DamageType,Float> IWR);
 
     /**
      * Calculates the degree of success that a roll makes in regard to a check
