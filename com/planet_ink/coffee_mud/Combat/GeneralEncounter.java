@@ -217,7 +217,13 @@ public class GeneralEncounter implements Encounter
 	{
 		final GridCoordinate from = positionOf(attacker).orElse(null);
 		final GridCoordinate to = positionOf(defender).orElse(null);
-		return (from == null) || (to == null) ? Optional.empty() : Optional.of(melee.evaluate(from, to));
+		return (from == null) || (to == null) ? Optional.empty() : Optional.of(meleeTerrain(from, to));
+	}
+
+	// Route planning evaluates the same geometry at candidate attack positions.
+	TacticalMelee.Result meleeTerrain(final GridCoordinate from, final GridCoordinate to)
+	{
+		return melee.evaluate(from, to);
 	}
 
 	/**

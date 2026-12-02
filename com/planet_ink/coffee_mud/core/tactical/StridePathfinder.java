@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.planet_ink.coffee_mud.core.tactical.EncounterOccupancy.MovementSnapshot;
 
@@ -52,12 +53,34 @@ public final class StridePathfinder
 			final GridCoordinate destination, final int diagonalsTaken, final int maxFeet,
 			final Set<? extends P> passableOccupants)
 	{
+		if(!encounter.layout().contains(destination))
+			return Collections.emptyList();
+
+		return findNearest(encounter, mover, destination::equals, diagonalsTaken, maxFeet, passableOccupants);
+	}
+
+	/**
+	 * Finds the lowest-cost route to an unoccupied tile matching a destination condition.
+	 * Use a board-wide allowance to plan beyond a single Stride, then validate each actual move.
+	 * @param <P> participant key type
+	 * @param encounter current board
+	 * @param mover participant taking the route
+	 * @param destination tests whether a free tile satisfies the movement goal
+	 * @param diagonalsTaken diagonal steps already used this turn
+	 * @param maxFeet search distance in feet
+	 * @param passableOccupants participants that may be crossed
+	 * @return route excluding the start, or an empty list when no matching destination is reachable
+	 */
+	public static <P> List<GridCoordinate> findNearest(final EncounterOccupancy<P> encounter, final P mover,
+			final Predicate<GridCoordinate> destination, final int diagonalsTaken, final int maxFeet,
+			final Set<? extends P> passableOccupants)
+	{
 		if((diagonalsTaken < 0) || (maxFeet < 0))
 			throw new IllegalArgumentException("Diagonal count and movement allowance must be nonnegative");
 
 		final MovementSnapshot<P> board = encounter.movementSnapshot(mover);
 		final TacticalLayout layout = encounter.layout();
-		if((board.start == null) || board.start.equals(destination) || !layout.contains(destination))
+		if(board.start == null)
 			return Collections.emptyList();
 
 		// Keep two costs per tile because the next diagonal depends on how many came before it.
@@ -75,7 +98,7 @@ public final class StridePathfinder
 			final Node current = open.remove();
 			if(best.get(current.tile)[current.parity] != current)
 				continue;
-			if(current.tile.equals(destination))
+			if(current.previous != null && !board.occupants.containsKey(current.tile) && destination.test(current.tile))
 				return stepsTo(current);
 
 			for(int row = Math.max(0, current.tile.row() - 1); row <= Math.min(layout.height() - 1, current.tile.row() + 1); row++)
@@ -98,7 +121,7 @@ public final class StridePathfinder
 						continue;
 
 					if(StridePreview.checkStep(layout, board, mover, current.tile, next, 1,
-						next.equals(destination), passableOccupants) != null)
+						false, passableOccupants) != null)
 						continue;
 
 					final Node node = new Node(next, parity, feet, order++, current);

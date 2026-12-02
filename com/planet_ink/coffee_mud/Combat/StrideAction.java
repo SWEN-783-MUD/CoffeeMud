@@ -87,11 +87,20 @@ public final class StrideAction implements EncounterAction
 		return occupancy.relocate(participant, start, destination) ? moved : unreachable(null);
 	}
 
-	private Set<EncounterParticipant> passableAllies(final GeneralEncounter encounter, final EncounterParticipant mover)
+	static Set<EncounterParticipant> passableAllies(final GeneralEncounter encounter, final EncounterParticipant mover)
 	{
-		final PartyLibrary parties = CMLib.parties();
 		final MOB actor = mover.getMob();
 		final Set<EncounterParticipant> passable = new HashSet<>();
+		if(actor.isMonster())
+		{
+			for(final EncounterParticipant ally : encounter.getParticipants())
+				if(ally != mover && ally.getMob().isMonster() && ally.getMob().location() == actor.location()
+				&& encounter.canPassAlly(ally))
+					passable.add(ally);
+			return passable;
+		}
+
+		final PartyLibrary parties = CMLib.parties();
 		parties.commitEncounterChange(() -> {
 			final PartySnapshot party = parties.findParty(actor);
 			if(party == null)

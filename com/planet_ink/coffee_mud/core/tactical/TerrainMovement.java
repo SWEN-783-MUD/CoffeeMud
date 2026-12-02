@@ -203,12 +203,24 @@ public final class TerrainMovement
 		return new RouteResult(Math.toIntExact(distance), Math.toIntExact(diagonals), 0, null);
 	}
 
-	static boolean isDiagonal(final GridCoordinate from, final GridCoordinate to)
+	/**
+	 * Checks whether a step changes both its row and column.
+	 * @param from starting tile
+	 * @param to adjacent destination tile
+	 * @return whether this is a diagonal step
+	 */
+	public static boolean isDiagonal(final GridCoordinate from, final GridCoordinate to)
 	{
 		return (from.column() != to.column()) && (from.row() != to.row());
 	}
 
-	static int stepCost(final boolean diagonal, final long diagonalsTaken)
+	/**
+	 * Returns the feet charged for one ordinary step.
+	 * @param diagonal whether the step changes both row and column
+	 * @param diagonalsTaken previous diagonal steps taken this turn
+	 * @return five feet for cardinal moves, alternating five and ten for diagonals
+	 */
+	public static int stepCost(final boolean diagonal, final long diagonalsTaken)
 	{
 		return diagonal && ((diagonalsTaken & 1) != 0) ? 2 * TacticalLayout.TILE_FEET : TacticalLayout.TILE_FEET;
 	}

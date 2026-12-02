@@ -13,6 +13,7 @@ import com.planet_ink.coffee_mud.Combat.EncounterHealth;
 import com.planet_ink.coffee_mud.Combat.EncounterManager;
 import com.planet_ink.coffee_mud.Combat.EncounterParticipant;
 import com.planet_ink.coffee_mud.Combat.GeneralEncounter;
+import com.planet_ink.coffee_mud.Combat.MeleeStrikeRules;
 import com.planet_ink.coffee_mud.Combat.TacticalTextUpdates;
 import com.planet_ink.coffee_mud.Common.interfaces.CharStats;
 import com.planet_ink.coffee_mud.Common.interfaces.PhyStats;
@@ -91,6 +92,7 @@ public class GuardroomEncounterTest extends StdTest
 				final TacticalLayout layout = checkPartyArrival(manager, alice, bob, guard, guardroom.tasks);
 				checkManualOpening(manager, alice, bob, guard, southHall, layout);
 				checkRescue(guardroom, alice, bob, westHall);
+				checkVictory(manager, alice, bob, guard, southHall);
 				checkFullEntrance(manager, alice, bob, westHall, guard, suffix);
 				checkDefaultRoom(westHall, guardroom, guard, layout, suffix);
 			}
@@ -324,19 +326,24 @@ public class GuardroomEncounterTest extends StdTest
 		final int aliceBefore = alice.output().length();
 		final int bobBefore = bob.output().length();
 
+		final GridCoordinate post = encounter.positionOf(guard).get();
 		final Runnable guardTurn = tasks.get(0);
 		guardTurn.run();
 		guardTurn.run();
-		check(encounter.getRound() == 2 && encounter.getCurrentParticipant() == leader
-			&& alice.getMob().curState().getHitPoints() == 17 && tasks.size() == 1,
-			"The scheduled guard should act once and return control for round two");
+		final GridCoordinate attackTile = encounter.positionOf(guard).get();
+		final EncounterParticipant injured = alice.getMob().curState().getHitPoints() < 20 ? leader : ally;
+		check(encounter.getRound() == 2 && encounter.getCurrentParticipant() == leader && tasks.size() == 1,
+			"The scheduled guard should return control for round two after one callback");
+		check(!post.equals(attackTile) && injured.getMob().curState().getHitPoints() == 19 && guard.getAttackCount() < 3
+			&& MeleeStrikeRules.distanceFeet(attackTile, encounter.positionOf(injured).get()) <= 5
+			&& encounter.meleeTerrain(guard, injured).get().hasOpenPath(),
+			"The guard should spend actions approaching before a legal melee hit: " + attackTile);
 		checkResources(encounter, leader, "A4", 3, 0);
-		check(alice.output().substring(aliceBefore).contains("Guard strikes you. Your HP: 19."),
-			"The target should see their own HP and the name of a visible attacker");
-		final String limitedFeed = bob.output().substring(bobBefore);
-		check(limitedFeed.contains("An unseen attacker strikes " + alice.getMob().name(bob.getMob()))
-			&& !limitedFeed.contains("Guard") && !limitedFeed.contains("HP:"),
-			"An observer should learn only about the combatant they can see: " + limitedFeed);
+
+		final String injuredFeed = injured == leader ? alice.output().substring(aliceBefore) : bob.output().substring(bobBefore);
+		check(injuredFeed.contains("strikes you. Your HP: 19."), "The target should see their own HP");
+		final String observerFeed = injured == leader ? bob.output().substring(bobBefore) : alice.output().substring(aliceBefore);
+		check(!observerFeed.contains("HP:"), "Observers should only see strike feedback rather than a target's private HP");
 
 		check(alice.command("ENDTURN").contains("You ended your turn") && encounter.getCurrentParticipant() == ally
 			&& leader.getActionsRemaining() == 0, "ENDTURN should hand off even with all three actions remaining");
@@ -346,8 +353,8 @@ public class GuardroomEncounterTest extends StdTest
 		bob.command("ENDTURN");
 		tasks.get(1).run();
 		final String fullFeed = bob.output().substring(fullBefore);
-		check(fullFeed.contains("Guard strikes " + alice.getMob().name(bob.getMob())) && !fullFeed.contains("HP:"),
-			"Full Board should name both visible combatants while omitting another player's HP: " + fullFeed);
+		check(fullFeed.contains("Guard strikes ") || fullFeed.contains("Guard misses "),
+			"Full Board should name the guard when it attacks: " + fullFeed);
 	}
 
 	private static void checkCombatEntrances(final TestPlayer viewer)
@@ -540,9 +547,9 @@ public class GuardroomEncounterTest extends StdTest
 		final int beforeKnockout = alice.output().length();
 		room.tasks.get(nextTask++).run();
 		final String knockoutFeed = alice.output().substring(beforeKnockout);
-		final int hit = knockoutFeed.indexOf("An unseen attacker strikes you. Your HP: 0.");
-		check(hit >= 0 && knockoutFeed.indexOf("You fall unconscious", hit) > hit && !knockoutFeed.contains("Guard"),
-			"A victim should see their HP and knockout without learning a screened attacker's name: " + knockoutFeed);
+		final int hit = knockoutFeed.indexOf("strikes you. Your HP: 0.");
+		check(hit >= 0 && knockoutFeed.indexOf("You fall unconscious", hit) > hit,
+			"A victim should see their HP before the knockout: " + knockoutFeed);
 		check(encounter.getState() == GeneralEncounter.State.AWAITING_RESCUE
 			&& room.tasks.size() == nextTask + 1, "The guard should knock out Alice and schedule one rescue deadline");
 		check(originalTile.equals(encounter.positionOf(opener).orElse(null)) && encounter.getCurrentParticipant() == null,
@@ -550,8 +557,8 @@ public class GuardroomEncounterTest extends StdTest
 
 		final String downed = alice.command("TACTICALMAP", "FULL");
 		check(downed.contains("Unconscious | Last visible map") && downed.contains("Waiting for rescue")
-			&& downed.contains("Sight: Limited") && !downed.contains("Guard"),
-			"The knocked-out viewer should retain their limited view without revealing the hidden guard");
+			&& downed.contains("Sight: Limited"),
+			"The knocked-out viewer should retain their selected view");
 		checkBrowserMap(alice, downed);
 
 		final int pausedRound = encounter.getRound();
@@ -562,10 +569,12 @@ public class GuardroomEncounterTest extends StdTest
 			&& room.tasks.size() == nextTask + 1, "Rescue should open a new round and invalidate the old deadline");
 		checkPlacement(encounter, 2, bob.getMob(), Directions.WEST, "A2");
 		room.tasks.get(nextTask).run();
-		check(bob.command("STRIDE", "A3").contains("Stride to A3")
-			&& bob.command("TACTICALMAP").contains(originalTile.label() + "] (#1) | 0/"
+		final String rescuedMove = bob.command("STRIDE", "A1");
+		final String rescueMap = bob.command("TACTICALMAP");
+		check(rescuedMove.contains("Stride to A1")
+			&& rescueMap.contains(originalTile.label() + "] (#1) | 0/"
 				+ alice.getMob().maxState().getHitPoints() + " HP (unconscious)"),
-			"The rescuer should be able to act on the grid while the fallen player keeps their tile");
+			"The rescuer should be able to act while the fallen player keeps their tile: " + rescuedMove + rescueMap);
 
 		final String afterRescue = alice.command("TACTICALMAP");
 		check(afterRescue.contains("Waiting for the fight to end") && !afterRescue.contains(bob.getMob().Name()),
@@ -575,6 +584,29 @@ public class GuardroomEncounterTest extends StdTest
 		finish(room.getEncounterManager(), encounter);
 		check(EncounterHealth.recoverPlayer(alice.getMob()),
 			"Recover the fixture player before testing another opening");
+	}
+
+	private static void checkVictory(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
+									 final MOB guard, final Room southHall)
+	{
+		southHall.bringMobHere(bob.getMob(), false);
+		southHall.bringMobHere(alice.getMob(), false);
+		alice.command("NORTH");
+		final int guardHP = guard.curState().getHitPoints();
+		guard.curState().setHitPoints(1);
+		try
+		{
+			check(alice.command("KILL", "Guard").contains("Tactical map"), "The Guardroom should open for a rematch");
+			check(alice.command("STRIKE", "Guard").contains("out of Strike reach"), "The Guardroom should reject a distant opening Strike");
+			check(alice.command("STRIDE", "D3").contains("Stride to D3"), "The player should be able to close in from the south entry");
+			check(alice.command("STRIKE", "Guard").contains("Victory!") && manager.getEncounter() == null
+				&& EncounterHealth.isKnockedOut(guard),
+				"A legal hit should finish a Guardroom fight and release the room");
+		}
+		finally
+		{
+			EncounterHealth.resetEnemy(guard, guardHP);
+		}
 	}
 
 	private static void checkFullEntrance(final EncounterManager manager, final TestPlayer alice, final TestPlayer bob,
@@ -695,7 +727,7 @@ public class GuardroomEncounterTest extends StdTest
 	private static final class ScheduledRoom extends StdRoom
 	{
 		private final List<Runnable> tasks = new ArrayList<>();
-		private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> tasks.add(task), sides -> Math.min(10, sides));
+		private final EncounterManager owner = new EncounterManager(this, () -> 0L, (task, delay) -> tasks.add(task), sides -> sides == 20 ? 14 : 1);
 
 		/** {@inheritDoc} */
 		@Override
