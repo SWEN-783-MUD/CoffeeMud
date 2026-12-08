@@ -71,7 +71,7 @@ public class EncounterRescueTest extends StdTest
 			f.owner.onPartyTravelCompleted(accepted);
 			check(f.encounter.getParticipants().size()==3 && f.encounter.getRound()==pausedRound+1,
 				"Duplicate arrival must not enroll twice or advance again");
-			f.room.tasks.get(2).run(); // New-round NPC, not the pre-pause ticket.
+			final int secondWipe=EncounterNpcTurnTest.finishNpcTurn(f.room.tasks,2,f.encounter);
 			final EncounterParticipant rescuer=f.encounter.getParticipants().get(2);
 			check(f.encounter.getCurrentParticipant()==rescuer && rescuer.getActionsRemaining()==3
 				&& f.carol.getMob().curState().getHitPoints()==8,"Rescuer must get a normal turn in preserved order");
@@ -84,8 +84,8 @@ public class EncounterRescueTest extends StdTest
 			f.dave.command("WEST");
 			f.carol.command("ENDTURN");
 			f.carol.getMob().curState().setHitPoints(1);
-			f.room.tasks.get(3).run(); // Party goes down again, with Dave still outside.
-			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE && f.room.tasks.size()==5,
+			f.room.tasks.get(secondWipe).run(); // Party goes down again, with Dave still outside.
+			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE && f.room.tasks.size()==secondWipe+2,
 				"A later wipe should open one new rescue window for remaining outsiders");
 			oldTimer.run();
 			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE,"Old window must not expire a later one");

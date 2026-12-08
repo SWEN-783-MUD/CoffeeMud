@@ -51,28 +51,35 @@ public class EncounterNpcTurnTest extends StdTest
 			check(f.room.tasks.size()==1,"Player End Turn should schedule one NPC turn");
 			f.manager.continueTurns(f.encounter);
 			check(f.room.tasks.size()==1,"Repeated scheduling must not duplicate a turn");
+			check(f.room.delays.get(0)==750L,"Opening NPC action should wait for the turn delay");
 			final Runnable first=f.room.tasks.get(0);
 			first.run();
-			check(f.alice.getMob().curState().getHitPoints()==17 && f.one.getAttackCount()==3
-				&& f.one.getActionsRemaining()==0 && f.encounter.getCurrentParticipant()==f.two,
-				"First NPC should spend three actions on three one-damage Strikes");
-			check(f.room.tasks.size()==2,"Next NPC should be scheduled, not recursively executed");
+			check(f.alice.getMob().curState().getHitPoints()==19 && f.one.getAttackCount()==1
+				&& f.one.getActionsRemaining()==2 && f.encounter.getCurrentParticipant()==f.one,
+				"One callback should spend exactly one action and keep the NPC's turn open");
+			check(f.room.tasks.size()==2 && f.room.delays.get(1)==500L,"Next action should wait for the action delay");
 			first.run();
-			check(f.alice.getMob().curState().getHitPoints()==17,"Duplicate callback must not repeat damage");
-			f.room.tasks.get(1).run();
+			check(f.alice.getMob().curState().getHitPoints()==19,"Duplicate callback must not repeat damage");
+			final int second=finishNpcTurn(f.room.tasks,1,f.encounter);
+			check(f.alice.getMob().curState().getHitPoints()==17 && f.one.getAttackCount()==3
+				&& f.one.getActionsRemaining()==0 && f.encounter.getCurrentParticipant()==f.two
+				&& f.room.tasks.size()==second+1 && f.room.delays.get(second)==750L,
+				"The next NPC should get its own turn delay after the first spends all three actions");
+			final int nextRound=finishNpcTurn(f.room.tasks,second,f.encounter);
 			check(f.alice.getMob().curState().getHitPoints()==14 && f.encounter.getRound()==2
-				&& f.encounter.getCurrentParticipant()==f.player && f.player.getActionsRemaining()==3,
-				"Consecutive NPC turns should return control to the player next round");
+				&& f.encounter.getCurrentParticipant()==f.player && f.player.getActionsRemaining()==3
+				&& f.room.tasks.size()==nextRound,
+				"Consecutive NPC turns should return control immediately to the player next round");
 			check(!f.npcOne.isInCombat() && !f.alice.getMob().isInCombat(),"AI must not enter native combat");
 			check(!new StrikeAction(f.npcTwo).validate(f.encounter,f.one).isValid(),"NPCs must not attack their own side");
 			f.alice.command("ENDTURN");
 			first.run();
 			check(f.alice.getMob().curState().getHitPoints()==14,"Previous-round callback must not act in a later turn");
-			f.room.tasks.get(2).run();
-			check(f.alice.getMob().curState().getHitPoints()==11,"New-round NPC callback should act normally");
+			f.room.tasks.get(nextRound).run();
+			check(f.alice.getMob().curState().getHitPoints()==13,"New-round NPC callback should act normally");
 			f.manager.completeEncounter(f.encounter);
-			f.room.tasks.get(3).run();
-			check(f.alice.getMob().curState().getHitPoints()==11,"Completed encounters reject queued NPC work");
+			f.room.tasks.get(nextRound+1).run();
+			check(f.alice.getMob().curState().getHitPoints()==13,"Completed encounters reject queued NPC actions");
 		}
 	}
 
@@ -91,8 +98,8 @@ public class EncounterNpcTurnTest extends StdTest
 			f.npcOne.basePhyStats().setDisposition(PhyStats.IS_SLEEPING);
 			f.npcOne.recoverPhyStats();
 			f.alice.command("ENDTURN");
-			f.room.tasks.get(1).run(); // Second NPC.
-			f.room.tasks.get(2).run(); // Sleeping first NPC; voluntary actions reject.
+			final int sleeping=finishNpcTurn(f.room.tasks,1,f.encounter);
+			f.room.tasks.get(sleeping).run();
 			check(f.encounter.getCurrentParticipant()==f.player && f.one.getAttackCount()==0,
 				"Unable NPC must be skipped when voluntary End Turn is unavailable");
 		}
@@ -103,17 +110,18 @@ public class EncounterNpcTurnTest extends StdTest
 	{
 		try(Fixture f=new Fixture(true))
 		{
-			final Runnable old=f.room.tasks.get(0);
+			f.room.tasks.get(0).run();
+			final Runnable old=f.room.tasks.get(1);
 			check(f.manager.awaitRescue(f.encounter),"Fixture should pause");
 			old.run();
-			check(f.alice.getMob().curState().getHitPoints()==20,"Paused callback must be inert");
-			check(f.manager.resumeEncounter(f.encounter) && f.room.tasks.size()==2,"Resume should issue a new ticket");
+			check(f.alice.getMob().curState().getHitPoints()==19,"Paused callback must be inert");
+			check(f.manager.resumeEncounter(f.encounter) && f.room.tasks.size()==3,"Resume should issue a new ticket");
 			old.run();
-			check(f.alice.getMob().curState().getHitPoints()==20,"Pre-pause ticket must stay stale after resume");
-			f.room.tasks.get(1).run();
-			check(f.alice.getMob().curState().getHitPoints()==17,"Fresh resumed callback should act");
+			check(f.alice.getMob().curState().getHitPoints()==19,"Pre-pause ticket must stay stale after resume");
+			final int nextTurn=finishNpcTurn(f.room.tasks,2,f.encounter);
+			check(f.alice.getMob().curState().getHitPoints()==17,"Resume should spend only the two remaining actions");
 			f.alice.command("ENDTURN"); // Second NPC now queued.
-			final Runnable displaced=f.room.tasks.get(2);
+			final Runnable displaced=f.room.tasks.get(nextTurn);
 			check(f.manager.clearEncounter(f.encounter),"Old slot should clear");
 			final GeneralEncounter replacement=new GeneralEncounter(Arrays.asList(f.player,f.two));
 			check(f.manager.trySetEncounter(replacement) && f.manager.activateEncounter(replacement),"Replacement should activate");
@@ -132,7 +140,7 @@ public class EncounterNpcTurnTest extends StdTest
 			f.alice.command("ENDTURN");
 			check(f.encounter.getCurrentParticipant()==f.two && f.one.getActionsRemaining()==0
 				&& f.room.tasks.size()==1,"Zero-HP NPC must be skipped rather than scheduled");
-			f.room.tasks.get(0).run();
+			finishNpcTurn(f.room.tasks,0,f.encounter);
 			check(f.alice.getMob().curState().getHitPoints()==17,"Only the standing NPC should deal damage");
 		}
 		try(Fixture f=new Fixture(true))
@@ -153,13 +161,29 @@ public class EncounterNpcTurnTest extends StdTest
 		}
 	}
 
+	/** Runs the captured callbacks for one NPC turn and returns the next unread index. */
+	static int finishNpcTurn(final List<Runnable> tasks, int next, final GeneralEncounter encounter)
+	{
+		final EncounterParticipant actor=encounter.getCurrentParticipant();
+		final int round=encounter.getRound();
+		check(actor!=null && actor.getMob().isMonster(),"Expected a scheduled NPC turn");
+		for(int remaining=actor.getActionsRemaining();remaining>0;remaining--)
+		{
+			tasks.get(next++).run();
+			if(encounter.getCurrentParticipant()!=actor || encounter.getRound()!=round)
+				return next;
+		}
+		throw new AssertionError("NPC turn did not finish within its action budget");
+	}
+
 	/** Room fixture captures engine callbacks for deterministic execution without sleeps. */
 	private static final class ScheduledRoom extends StdRoom
 	{
 		final List<Runnable> tasks=new ArrayList<Runnable>();
+		final List<Long> delays=new ArrayList<Long>();
 		private int attackRoll;
 		private final int[] attackRolls = {11, 16, 20};
-		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> tasks.add(task),
+		final EncounterManager owner=new EncounterManager(this,() -> 0L,(task,delay) -> { tasks.add(task); delays.add(delay); },
 			sides -> sides == 20 ? attackRolls[attackRoll++ % attackRolls.length] : 1);
 		/** @return isolated owner using the captured scheduler */
 		@Override public EncounterManager getEncounterManager() { return owner; }

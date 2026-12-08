@@ -330,10 +330,11 @@ public class GuardroomEncounterTest extends StdTest
 		final Runnable guardTurn = tasks.get(0);
 		guardTurn.run();
 		guardTurn.run();
+		final int nextTask = EncounterNpcTurnTest.finishNpcTurn(tasks,1,encounter);
 		final GridCoordinate attackTile = encounter.positionOf(guard).get();
 		final EncounterParticipant injured = alice.getMob().curState().getHitPoints() < 20 ? leader : ally;
-		check(encounter.getRound() == 2 && encounter.getCurrentParticipant() == leader && tasks.size() == 1,
-			"The scheduled guard should return control for round two after one callback");
+		check(encounter.getRound() == 2 && encounter.getCurrentParticipant() == leader && tasks.size() == nextTask,
+			"The scheduled guard should return control for round two after its last action");
 		check(!post.equals(attackTile) && injured.getMob().curState().getHitPoints() == 19 && guard.getAttackCount() < 3
 			&& MeleeStrikeRules.distanceFeet(attackTile, encounter.positionOf(injured).get()) <= 5
 			&& encounter.meleeTerrain(guard, injured).get().hasOpenPath(),
@@ -351,7 +352,7 @@ public class GuardroomEncounterTest extends StdTest
 		bob.command("TACTICALMAP", "FULL");
 		final int fullBefore = bob.output().length();
 		bob.command("ENDTURN");
-		tasks.get(1).run();
+		EncounterNpcTurnTest.finishNpcTurn(tasks,nextTask,encounter);
 		final String fullFeed = bob.output().substring(fullBefore);
 		check(fullFeed.contains("Guard strikes ") || fullFeed.contains("Guard misses "),
 			"Full Board should name the guard when it attacks: " + fullFeed);
@@ -545,7 +546,7 @@ public class GuardroomEncounterTest extends StdTest
 		check(!alice.command("TACTICALMAP", "LIMITED").contains("Guard"), "The guard should be screened from Alice");
 		check(alice.command("ENDTURN").contains("You ended your turn"), "The opener should hand off to the guard");
 		final int beforeKnockout = alice.output().length();
-		room.tasks.get(nextTask++).run();
+		nextTask = EncounterNpcTurnTest.finishNpcTurn(room.tasks,nextTask,encounter);
 		final String knockoutFeed = alice.output().substring(beforeKnockout);
 		final int hit = knockoutFeed.indexOf("strikes you. Your HP: 0.");
 		check(hit >= 0 && knockoutFeed.indexOf("You fall unconscious", hit) > hit,
@@ -568,7 +569,7 @@ public class GuardroomEncounterTest extends StdTest
 		check(encounter.getState() == GeneralEncounter.State.ACTIVE && encounter.getRound() == pausedRound + 1
 			&& room.tasks.size() == nextTask + 1, "Rescue should open a new round and invalidate the old deadline");
 		checkPlacement(encounter, 2, bob.getMob(), Directions.WEST, "A2");
-		room.tasks.get(nextTask).run();
+		EncounterNpcTurnTest.finishNpcTurn(room.tasks,nextTask,encounter);
 		final String rescuedMove = bob.command("STRIDE", "A1");
 		final String rescueMap = bob.command("TACTICALMAP");
 		check(rescuedMove.contains("Stride to A1")

@@ -152,7 +152,7 @@ public class RatMountainTest extends StdTest
 		final Object[] rows = map.getCheckedJSONObject("board").getCheckedArray("rows");
 		check(((String)rows[7]).charAt(6) == 'D', "The viewer's own tile should use D in the browser");
 
-		tasks.get(0).run();
+		EncounterNpcTurnTest.finishNpcTurn(tasks,0,encounter);
 		final EncounterParticipant mage = encounter.getCurrentParticipant();
 		check(mage.getMob() == daniel.getMob() && mage.getProfile().weapon.reachFeet == 10
 			&& mage.getProfile().weapon.damageBonus == 1, "Admission should preserve the equipped staff upgrade");
@@ -225,7 +225,7 @@ public class RatMountainTest extends StdTest
 		michael.command("ENDTURN");
 		kobe.command("ENDTURN");
 		check(tasks.size() == scheduled + 1, "The first active rat should be scheduled");
-		tasks.get(scheduled).run();
+		EncounterNpcTurnTest.finishNpcTurn(tasks,scheduled,encounter);
 		check(!encounter.positionOf(near).get().equals(GridCoordinate.parse("G5")),
 			"The near rat should use the bridge to approach the party");
 		check(daniel.getMob().curState().getHitPoints() < 13 && kobe.getMob().curState().getHitPoints() == 13
@@ -426,14 +426,14 @@ public class RatMountainTest extends StdTest
 		}
 		party[3].command("ENDTURN");
 		check(fight.getCurrentParticipant() == king && tasks.size() == firstTask + 1, "The next scheduled turn should be the king's");
-		tasks.get(firstTask).run();
+		final int firstMinion=EncounterNpcTurnTest.finishNpcTurn(tasks,firstTask,fight);
 		check(fight.positionOf(king).get().equals(throne) && daniel.getMob().curState().getHitPoints() < 13,
 			"The guarded king should attack from two tiles away and hold the throne");
 
 		party[1].command("ENDTURN");
 		party[2].command("ENDTURN");
 		final int markLog = party[3].output().length();
-		tasks.get(firstTask + 1).run();
+		final int nextMinion=EncounterNpcTurnTest.finishNpcTurn(tasks,firstMinion,fight);
 		check(!party[3].output().substring(markLog).contains("minions turn on"), "The first minion should keep the announced target");
 		marked.getMob().curState().setHitPoints(0);
 		manager.continueTurns(fight);
@@ -442,7 +442,7 @@ public class RatMountainTest extends StdTest
 			.reduce((first, second) -> second).get();
 		final TestPlayer replacementPlayer = Arrays.stream(party).filter(player -> player.getMob() == replacement.getMob()).findFirst().get();
 		final int replacementLog = replacementPlayer.output().length();
-		tasks.get(firstTask + 2).run();
+		EncounterNpcTurnTest.finishNpcTurn(tasks,nextMinion,fight);
 		check(replacementPlayer.output().substring(replacementLog).contains("The minions turn on you"),
 			"The minions should announce a new shared target after a knockout");
 
@@ -458,7 +458,7 @@ public class RatMountainTest extends StdTest
 				if(fight.getCurrentParticipant() != king && fight.getCurrentParticipant().getMob() == player.getMob())
 					player.command("ENDTURN");
 		check(fight.getCurrentParticipant() == king, "The king should take his next turn after the minions fall");
-		tasks.get(tasks.size() - 1).run();
+		EncounterNpcTurnTest.finishNpcTurn(tasks,tasks.size()-1,fight);
 		check(!fight.positionOf(king).get().equals(throne) && EncounterHealth.isKnockedOut(weakest.getMob())
 			&& Arrays.stream(party).anyMatch(player -> player.output().contains("The Rat King charges")),
 			"The unguarded king should leave the throne and take down the weakest standing hero");

@@ -67,7 +67,7 @@ public class EncounterVictoryTest extends StdTest
 			final EncounterManager owner=room.getEncounterManager();
 			check(owner.trySetEncounter(encounter) && owner.activateEncounter(encounter),"Fixture must activate NPC first");
 			final Runnable oldNpc=room.tasks.get(0);
-			oldNpc.run();
+			EncounterNpcTurnTest.finishNpcTurn(room.tasks,0,encounter);
 			check(EncounterHealth.isKnockedOut(alice.getMob()) && alice.getMob().curState().getHitPoints()==0
 				&& CMLib.flags().isSleeping(alice.getMob()) && !alice.getMob().amDead(),"Zero HP must create unconsciousness without native death");
 			check(encounter.getCurrentParticipant()==winner && bob.getMob().curState().getHitPoints()==7,

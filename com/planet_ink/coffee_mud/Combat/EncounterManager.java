@@ -58,7 +58,9 @@ public class EncounterManager
 	private EncounterSetup setup;
 	/** One fixed rescue opportunity; separate from initial joining and ordinary late admission. */
 	private EncounterRescueWindow rescue;
-	/** One queued/running NPC turn; identity invalidation makes old callbacks inert. */
+	private static final long NPC_ACTION_DELAY_MS=500L;
+	private static final long NPC_TURN_DELAY_MS=750L;
+	/** One queued or running NPC action. Ticket identity makes older callbacks inert. */
 	private NpcTurnController npcTurn;
 	/** Reset scope is exactly this encounter's admitted enemies, never the whole area. */
 	private List<EncounterEnemySnapshot> enemyStarts=Collections.emptyList();
@@ -877,6 +879,11 @@ public class EncounterManager
 	 */
 	public synchronized void continueTurns(final GeneralEncounter current)
 	{
+		continueTurns(current,null);
+	}
+
+	private void continueTurns(final GeneralEncounter current, final NpcTurnController previousAction)
+	{
 		if(current==null || encounter!=current
 		|| (current.getState()!=GeneralEncounter.State.ACTIVE && current.getState()!=GeneralEncounter.State.AWAITING_RESCUE))
 			return;
@@ -941,10 +948,11 @@ public class EncounterManager
 				return;
 			}
 			if(npcTurn!=null && npcTurn.encounter==current && npcTurn.actor==actor && npcTurn.round==current.getRound())
-				return; // One ticket per turn, even when submissions repeat.
+				return; // Repeated state checks must not duplicate the queued action.
 			npcTurn=new NpcTurnController(this,current,actor);
 			// Engine callbacks run after this command unwinds, never by recursive turn execution.
-			scheduler.accept(npcTurn,Long.valueOf(1L));
+			final boolean sameTurn=previousAction!=null && previousAction.isCurrentTurn();
+			scheduler.accept(npcTurn,Long.valueOf(sameTurn ? NPC_ACTION_DELAY_MS : NPC_TURN_DELAY_MS));
 		}
 	}
 
@@ -1283,10 +1291,9 @@ public class EncounterManager
 	}
 
 	/**
-	 * Executes at most the captured NPC's remaining actions under owner locks.
-	 * Policy decisions go through the same resolver as players. Rejection or no
-	 * progress ends the turn rather than spinning. Incapacitated/displaced NPCs
-	 * are forcibly skipped because voluntary EndTurn validation cannot permit them.
+	 * Executes one action from the captured NPC's turn. A fresh ticket is scheduled
+	 * if the actor can continue. Rejected actions and actions that make no progress
+	 * end the turn so the encounter cannot stall.
 	 * @param task exact one-use controller ticket captured by the scheduler
 	 */
 	public synchronized void runNpcTurn(final NpcTurnController task)
@@ -1296,49 +1303,33 @@ public class EncounterManager
 		final GeneralEncounter current=task.encounter;
 		synchronized(current)
 		{
+			if(!task.isCurrentTurn())
+			{
+				npcTurn=null;
+				continueTurns(current);
+				return;
+			}
+			boolean keepTurn=false;
 			try
 			{
-				if(current.getState()!=GeneralEncounter.State.ACTIVE
-				|| current.getCurrentParticipant()!=task.actor || current.getRound()!=task.round)
-					return;
-				// Fixed bound also protects against a future policy returning free/no-op actions.
-				for(int remaining=task.actor.getActionsRemaining();remaining>0;remaining--)
+				final MOB actor=task.actor.getMob();
+				final int before=task.actor.getActionsRemaining();
+				if(before>0 && EncounterHealth.isStanding(task.actor) && actor.location()==room && room.isInhabitant(actor))
 				{
-					if(current.getState()!=GeneralEncounter.State.ACTIVE
-					|| current.getCurrentParticipant()!=task.actor || current.getRound()!=task.round)
-						break;
-					if(!EncounterHealth.isStanding(task.actor) || task.actor.getMob().location()!=room || !room.isInhabitant(task.actor.getMob()))
-						break;
-					final int before=task.actor.getActionsRemaining();
 					final ActionOutcome outcome=npcResolver.resolve(new ActionRequest(current,task.actor,chooseNpcAction(current,task.actor)));
-					if(!outcome.isSuccessful() || task.actor.getActionsRemaining()>=before)
-						break;
-					boolean targetRemains=false;
-					for(final EncounterParticipant member : current.getParticipants())
-						if(!member.getMob().isMonster() && EncounterHealth.isStanding(member))
-							targetRemains=true;
-					if(!targetRemains)
-						break;
-				}
-				if(current.getState()==GeneralEncounter.State.ACTIVE
-				&& current.getCurrentParticipant()==task.actor && current.getRound()==task.round)
-				{
-					final ActionOutcome ended=npcResolver.resolve(new ActionRequest(current,task.actor,new EndTurnAction()));
-					if(!ended.isSuccessful())
-						current.endTurn(task.actor); // Owner-driven skip, not a voluntary illegal action.
+					keepTurn=outcome.isSuccessful() && task.actor.getActionsRemaining()<before
+						&& current.getParticipants().stream().anyMatch(member ->
+							!member.getMob().isMonster() && EncounterHealth.isStanding(member));
 				}
 			}
 			finally
 			{
-				// An unexpected callback error may have committed effects. Never retry
-				// that same NPC turn indefinitely; release ownership and let the error
-				// reach the engine scheduler's logger.
-				if(encounter==current && current.getState()==GeneralEncounter.State.ACTIVE
-				&& current.getCurrentParticipant()==task.actor && current.getRound()==task.round)
+				// If execution throws after committing effects, discard the rest of the turn.
+				if(!keepTurn && encounter==current && task.isCurrentTurn())
 					current.endTurn(task.actor);
 				if(npcTurn==task)
 					npcTurn=null;
-				continueTurns(current);
+				continueTurns(current,task);
 				if(encounter==current && current.getState()==GeneralEncounter.State.ACTIVE)
 				{
 					final EncounterParticipant next=current.getCurrentParticipant();

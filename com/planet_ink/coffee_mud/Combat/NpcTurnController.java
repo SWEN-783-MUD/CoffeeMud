@@ -1,7 +1,7 @@
 package com.planet_ink.coffee_mud.Combat;
 
 /**
- * One scheduled NPC turn, bound to exact room ownership, participant and round.
+ * One scheduled NPC action, bound to exact room ownership, participant and round.
  * The manager retains this object's identity as a one-use scheduling ticket.
  * Duplicate callbacks and callbacks from replaced, paused or previous turns
  * cannot act. No global AI thread pool or player-command impersonation is used.
@@ -18,7 +18,7 @@ public final class NpcTurnController implements Runnable
 	public final int round;
 
 	/**
-	 * Captures a turn while its manager and encounter monitors are held.
+	 * Captures the actor's current turn while its manager and encounter monitors are held.
 	 * @param manager owning room manager
 	 * @param encounter owned active encounter
 	 * @param actor current NPC participant
@@ -30,6 +30,13 @@ public final class NpcTurnController implements Runnable
 		this.encounter=encounter;
 		this.actor=actor;
 		this.round=encounter.getRound();
+	}
+
+	/** Checks the captured turn while the manager holds the encounter monitor. */
+	boolean isCurrentTurn()
+	{
+		return encounter.getState()==GeneralEncounter.State.ACTIVE
+			&& encounter.getCurrentParticipant()==actor && encounter.getRound()==round;
 	}
 
 	/** Returns to the manager so every callback rechecks ownership before effects. */

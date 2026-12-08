@@ -51,7 +51,7 @@ public class EncounterDefeatTest extends StdTest
 		{
 			check(!f.owner.finishDefeat(f.encounter),"Standing players cannot trigger defeat");
 			final Runnable old=f.room.tasks.get(0);
-			old.run();
+			EncounterNpcTurnTest.finishNpcTurn(f.room.tasks,0,f.encounter);
 			f.checkDefeat();
 			f.alice.getMob().curState().setHitPoints(4);
 			f.enemyOne.curState().setHitPoints(3);
@@ -74,7 +74,7 @@ public class EncounterDefeatTest extends StdTest
 		try(Fixture f=new Fixture(false))
 		{
 			f.room.destination=null;
-			f.room.tasks.get(0).run();
+			EncounterNpcTurnTest.finishNpcTurn(f.room.tasks,0,f.encounter);
 			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE && f.owner.getEncounter()==f.encounter,
 				"Missing entrance must retain a paused owned encounter");
 			check(f.alice.getMob().curState().getHitPoints()==0 && f.alice.getMob().location()==f.room
@@ -91,13 +91,13 @@ public class EncounterDefeatTest extends StdTest
 	{
 		try(Fixture f=new Fixture(true))
 		{
-			f.room.tasks.get(0).run();
+			EncounterNpcTurnTest.finishNpcTurn(f.room.tasks,0,f.encounter);
 			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE
 				&& f.alice.getMob().curState().getHitPoints()==0 && f.carol.getMob().location()==f.hall,
 				"Eligible outside teammate must retain the rescue pause without healing/moving anyone");
 			check(!f.owner.finishDefeat(f.encounter),"Defeat cannot bypass an eligible rescuer");
 			f.farRoom.bringMobHere(f.carol.getMob(),false);
-			f.expectedTasks=2; // The rescue deadline remains queued but becomes stale on defeat.
+			f.expectedTasks=3; // The rescue deadline remains queued but becomes stale on defeat.
 			f.owner.continueTurns(f.encounter);
 			f.checkDefeat();
 		}
@@ -109,13 +109,13 @@ public class EncounterDefeatTest extends StdTest
 		try(Fixture f=new Fixture(false))
 		{
 			f.room.onResolveEntrance=() -> f.hall.bringMobHere(f.carol.getMob(),false);
-			f.room.tasks.get(0).run();
+			EncounterNpcTurnTest.finishNpcTurn(f.room.tasks,0,f.encounter);
 			check(f.encounter.getState()==GeneralEncounter.State.AWAITING_RESCUE
 				&& f.alice.getMob().curState().getHitPoints()==0 && f.carol.getMob().location()==f.hall
 				&& f.enemyOne.curState().getHitPoints()==2 && f.enemyTwo.curState().getHitPoints()==0,
 				"A rescuer becoming eligible during validation must prevent the recovery commit");
 			f.farRoom.bringMobHere(f.carol.getMob(),false);
-			f.expectedTasks=2; // The rescue deadline remains queued but becomes stale on defeat.
+			f.expectedTasks=3; // The rescue deadline remains queued but becomes stale on defeat.
 			f.owner.continueTurns(f.encounter);
 			f.checkDefeat();
 		}
@@ -160,7 +160,7 @@ public class EncounterDefeatTest extends StdTest
 		final EncounterManager owner=room.getEncounterManager();
 		final GeneralEncounter encounter;
 		final long partyId;
-		int expectedTasks=1;
+		int expectedTasks=2;
 
 		/** @param rescuer whether Carol starts eligible in the same area */
 		Fixture(final boolean rescuer)
