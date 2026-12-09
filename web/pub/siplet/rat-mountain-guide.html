@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Rat Mountain Odyssey | Trail Guide</title>
+  <style>
+    :root { color-scheme: dark; --ink:#edddaa; --light:#fff4c5; --gold:#f5b34f; --lime:#c5e889; --red:#ff9274; --line:#7b593c; --dark:#191410; --panel:#251b14; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#15110d repeating-linear-gradient(135deg,#1b150f 0 1px,transparent 1px 13px); color:var(--ink); font:15px/1.6 "Courier New", monospace; }
+    a { color:var(--lime); text-underline-offset:3px; }
+    a:hover { color:var(--light); }
+    a:focus-visible, .atlas-scroll:focus-visible, summary:focus-visible { outline:2px solid var(--lime); outline-offset:4px; }
+    .shell { width:min(1120px,calc(100% - 32px)); margin:24px auto; border:1px solid var(--line); box-shadow:5px 5px #080604; background:var(--dark); }
+    .top { background:#322219; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px 20px; padding:8px 18px; }
+    .top strong { color:var(--gold); }
+    .top a { margin-right:12px; }
+    .hero { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(270px,.8fr); gap:25px; align-items:center; padding:clamp(18px,4vw,55px); background:radial-gradient(ellipse at 75% 90%,#51301b,#261913 66%); border-bottom:3px double var(--line); }
+    .hero h1 { font:bold clamp(38px,7vw,83px)/.92 Georgia,serif; color:var(--gold); text-shadow:3px 3px #15100a; margin:0 0 14px; letter-spacing:-.07em; }
+    .hero h1 span { display:block; color:var(--light); font: bold .35em/1.5 "Courier New",monospace; letter-spacing:.21em; }
+    .hero p { max-width:38ch; margin:0 0 18px; }
+    .play { display:inline-block; padding:8px 14px; border:3px outset #b0814a; background:#3a2b1a; color:var(--light); font-weight:bold; }
+    .films { display:grid; grid-template-columns:1fr 1fr; gap:9px; align-items:start; }
+    figure { margin:0; }
+    .films img { display:block; width:100%; height:auto; aspect-ratio:4/3; object-fit:contain; background:#140e09; border:3px ridge #b0814a; }
+    .films figcaption { margin-top:4px; font-size:.82rem; line-height:1.4; }
+    .films small { grid-column:1/-1; color:#d2b785; font-size:.76rem; }
+    main { padding:clamp(14px,3vw,30px); }
+    h2 { margin:0 0 8px; color:var(--gold); font-size:clamp(19px,3vw,29px); line-height:1.2; }
+    h3 { color:var(--light); margin:0 0 5px; font-size:1rem; }
+    p { margin:0 0 .85em; }
+    section { scroll-margin-top:14px; }
+    .dashboard { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,275px); gap:22px; align-items:start; }
+    .box { border:1px solid var(--line); background:var(--panel); }
+    .box-header { background:#38291d; padding:12px; border-bottom:1px solid var(--line); }
+    .box-header p { margin:0; }
+    .atlas-scroll { overflow-x:auto; }
+    .atlas { display:grid; grid-template-columns:repeat(4,minmax(86px,1fr) 15px) minmax(86px,1fr); grid-template-rows:repeat(13,minmax(36px,auto) 13px) minmax(36px,auto); min-width:516px; padding:12px; background: repeating-linear-gradient(0deg,#1e1812 0 24px,#231a13 24px 25px); }
+    .room,.link { grid-column:var(--col); grid-row:var(--row); }
+    .room { padding:4px 3px; border:1px solid #8a7051; background:#302419; color:var(--ink); display:grid; place-items:center; text-align:center; font-size:.75rem; line-height:1.15; min-width:0; }
+    .room.fight { color:var(--red); background:#3e1f19; border-color:var(--red); }
+    .room.supply { color:var(--lime); border-color:#71874e; }
+    .room.start { color:var(--light); border-color:var(--gold); }
+    .link { align-self:center; justify-self:center; background:#9b7c52; pointer-events:none; }
+    .horizontal { width:100%; height:2px; }
+    .vertical { height:100%; width:2px; }
+    .vertical.gate { width:4px; background:repeating-linear-gradient(var(--red) 0 3px,transparent 3px 5px); }
+    .key { display:flex; flex-wrap:wrap; gap:5px 16px; padding:8px 12px; font-size:.82rem; border-top:1px solid var(--line); }
+    .key .battle { color:var(--red); }
+    .key .supply-key { color:var(--lime); }
+    .key .start-key { color:var(--gold); }
+    .sidebar { display:grid; gap:14px; }
+    .card { padding:12px; }
+    .card h2 { font-size:1.15rem; }
+    dl { margin:0; }
+    dt { color:var(--gold); font-weight:bold; margin-top:9px; }
+    dd { margin:1px 0 7px; }
+    code { color:var(--lime); font-family:inherit; overflow-wrap:anywhere; }
+    .route { margin-top:22px; }
+    .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+    footer { padding:10px 18px; border-top:3px double var(--line); display:flex; flex-wrap:wrap; gap:8px 18px; justify-content:space-between; }
+    @media (max-width:900px) { .dashboard { grid-template-columns:minmax(0,1fr); } .sidebar { grid-template-columns:repeat(2,1fr); } }
+    @media (max-width:640px) { .shell { width:calc(100% - 16px); margin:8px auto; } .hero,.steps,.sidebar { grid-template-columns:minmax(0,1fr); } .films { max-width:370px; } }
+  </style>
+</head>
+<body id="top">
+  <div class="shell">
+    <header>
+      <div class="top"><strong>SWEN 783 &nbsp; / &nbsp; COFFEEMUD</strong><nav aria-label="Guide sections"><a href="#atlas">Trail map</a> <a href="#quick-start">Commands</a> <a href="#field-notes">Walkthrough</a></nav></div>
+      <div class="hero">
+        <div>
+          <h1>Rat Mountain<span>ODYSSEY</span></h1>
+          <p>Start in the village. Cross the bridge, climb the pass, and face the Rat King at the summit.</p>
+          <a class="play" href="rat-mountain.html" target="_blank" rel="noopener">Open Siplet in a new tab &gt;&gt;</a>
+        </div>
+        <div class="films" aria-label="Rat Movie stills">
+          <figure><a href="https://www.youtube.com/watch?v=jAXioRNYy4s" target="_blank" rel="noopener"><img src="rat-mountain/rat-movie.jpg" alt="The Giant Rat in Rat Movie: Mystery of the Mayan Treasure" width="480" height="360"></a><figcaption><a href="https://www.youtube.com/watch?v=jAXioRNYy4s">Rat Movie (2014)</a></figcaption></figure>
+          <figure><a href="https://www.youtube.com/watch?v=mNy9HIo3shs" target="_blank" rel="noopener"><img src="rat-mountain/rat-movie-2.jpg" alt="The Giant Rat in Rat Movie 2: The Movie" width="480" height="360"></a><figcaption><a href="https://www.youtube.com/watch?v=mNy9HIo3shs">Rat Movie 2 (2015)</a></figcaption></figure>
+          <small>Film stills from Jerma985’s Rat Movie series.</small>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div class="dashboard">
+        <section id="atlas" class="box" aria-labelledby="atlas-title">
+          <div class="box-header"><h2 id="atlas-title">Trail Atlas</h2><p>North is up. Start at Village Square near the bottom.</p></div>
+          <div class="atlas-scroll" tabindex="0" role="region" aria-label="Scrollable campaign map">
+            <div class="atlas">
+          <a class="room fight" data-room="throne" style="--col:5;--row:1" href="#finale">Rat King's Throne</a>
+          <span class="room" data-room="temple" style="--col:5;--row:3">Rat Temple</span>
+          <a class="room supply" data-room="pool" style="--col:3;--row:5" href="#summit">Sacred Pool</a>
+          <span class="room" data-room="shrine" style="--col:5;--row:5">Golden Rat Shrine</span>
+          <span class="room" data-room="terrace" style="--col:7;--row:5">Bell Terrace</span>
+          <span class="room" data-room="approach" style="--col:5;--row:7">Summit Approach</span>
+          <a class="room fight" data-room="pass" style="--col:5;--row:9" href="#high-pass">High Pass</a>
+          <span class="room" data-room="windbreak" style="--col:3;--row:11">Stone Windbreak</span>
+          <span class="room" data-room="upper" style="--col:5;--row:11">Upper Switchback</span>
+          <span class="room" data-room="scree" style="--col:3;--row:13">Scree Shelf</span>
+          <span class="room" data-room="lower" style="--col:5;--row:13">Lower Switchback</span>
+          <a class="room fight" data-room="bridge" style="--col:5;--row:15" href="#footbridge">Footbridge</a>
+          <a class="room supply" data-room="ranger" style="--col:3;--row:17" href="#loadout">Ranger Shelter</a>
+          <span class="room" data-room="bank" style="--col:5;--row:17">Near Bank</span>
+          <a class="room supply" data-room="stream" style="--col:7;--row:17" href="#loadout">Stream Bank</a>
+          <span class="room" data-room="beaver" style="--col:9;--row:17">Beaver Pool</span>
+          <span class="room" data-room="moss" style="--col:1;--row:19">Mossy Bend</span>
+          <span class="room" data-room="fern" style="--col:3;--row:19">Fern Path</span>
+          <span class="room" data-room="fork" style="--col:5;--row:19">Foothill Fork</span>
+          <span class="room" data-room="birch" style="--col:7;--row:19">Birch Hollow</span>
+          <span class="room" data-room="sign" style="--col:5;--row:21">Trail Sign</span>
+          <span class="room" data-room="stalls" style="--col:3;--row:23">Market Stalls</span>
+          <span class="room" data-room="market" style="--col:5;--row:23">Market Lane</span>
+          <span class="room" data-room="commons" style="--col:7;--row:23">North Commons</span>
+          <span class="room" data-room="inn" style="--col:9;--row:23">Inn</span>
+          <a class="room supply" data-room="smith" style="--col:3;--row:25" href="#loadout">Smithy</a>
+          <a class="room start" data-room="square" style="--col:5;--row:25" href="#quick-start">Village Square</a>
+          <a class="room supply" data-room="school" style="--col:7;--row:25" href="#loadout">Schoolhouse</a>
+          <span class="room" data-room="orchard" style="--col:3;--row:27">Orchard</span>
+          <span class="room" data-room="well" style="--col:5;--row:27">Village Well</span>
+          <span class="room" data-room="mill" style="--col:7;--row:27">Mill Lane</span>
+          <i class="link vertical" style="--col:5;--row:2" data-from="throne" data-to="temple" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:4" data-from="temple" data-to="shrine" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:5" data-from="pool" data-to="shrine" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:5" data-from="shrine" data-to="terrace" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:6" data-from="shrine" data-to="approach" aria-hidden="true"></i>
+          <i class="link vertical gate" style="--col:5;--row:8" data-from="approach" data-to="pass" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:10" data-from="pass" data-to="upper" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:11" data-from="windbreak" data-to="upper" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:3;--row:12" data-from="windbreak" data-to="scree" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:12" data-from="upper" data-to="lower" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:13" data-from="scree" data-to="lower" aria-hidden="true"></i>
+          <i class="link vertical gate" style="--col:5;--row:14" data-from="lower" data-to="bridge" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:16" data-from="bridge" data-to="bank" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:17" data-from="ranger" data-to="bank" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:17" data-from="bank" data-to="stream" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:8;--row:17" data-from="stream" data-to="beaver" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:3;--row:18" data-from="ranger" data-to="fern" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:7;--row:18" data-from="stream" data-to="birch" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:2;--row:19" data-from="moss" data-to="fern" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:19" data-from="fern" data-to="fork" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:19" data-from="fork" data-to="birch" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:20" data-from="fork" data-to="sign" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:22" data-from="sign" data-to="market" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:23" data-from="stalls" data-to="market" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:23" data-from="market" data-to="commons" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:8;--row:23" data-from="commons" data-to="inn" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:7;--row:24" data-from="commons" data-to="school" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:25" data-from="smith" data-to="square" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:24" data-from="market" data-to="square" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:25" data-from="square" data-to="school" aria-hidden="true"></i>
+          <i class="link vertical" style="--col:5;--row:26" data-from="square" data-to="well" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:4;--row:27" data-from="orchard" data-to="well" aria-hidden="true"></i>
+          <i class="link horizontal" style="--col:6;--row:27" data-from="well" data-to="mill" aria-hidden="true"></i>
+            </div>
+          </div>
+          <div class="key"><span class="start-key">■ Start</span><span class="supply-key">■ Gear or healing</span><span class="battle">■ Encounter · dashed line marks a gate</span></div>
+        </section>
+        <aside class="sidebar" aria-label="Quick reference">
+          <section id="quick-start" class="box card"><h2>Quick Start</h2><dl>
+            <dt>Form a party</dt><dd><code>PARTY CREATE</code>, then <code>PARTY INVITE Kobe</code>. The invitee uses <code>PARTY ACCEPT Michael</code> if Michael sent it.</dd>
+            <dt>Travel and look around</dt><dd><code>NORTH</code>, <code>LOOK</code>, <code>EXITS</code>. Use <code>FOLLOW Michael</code> to travel together.</dd>
+            <dt>Prepare and fight</dt><dd><code>SURVEY</code>, then <code>KILL RAT</code>. Use <code>STRIDE G7</code>, <code>STRIKE #5</code> using the target’s ID, and <code>ENDTURN</code>. <code>TACTICALMAP</code> is free.</dd>
+          </dl></section>
+          <section id="loadout" class="box card"><h2>Gear Stops</h2><dl>
+            <dt>Michael · Bard</dt><dd>Ranger Shelter · <code>SAYTO MUSICIAN TRAIL</code></dd>
+            <dt>Kobe · Thief</dt><dd>Stream Bank · <code>GET BLADE FROM CACHE</code></dd>
+            <dt>Daniel · Mage</dt><dd>Schoolhouse · <code>SAYTO SCHOLAR TRAIL</code>. Staff reaches 10 feet.</dd>
+            <dt>Professor N. · Fighter</dt><dd>Smithy · <code>SAYTO SMITH TRAIL</code>. Use <code>RAISESHIELD</code> in combat. Sign in as <code>ProfessorN</code>.</dd>
+          </dl><p>Use <code>REMOVE</code> on your old weapon, then <code>WIELD</code> the upgrade.</p></section>
+        </aside>
+      </div>
+      <section id="field-notes" class="route">
+        <h2>Field Notes</h2>
+        <div class="steps">
+          <article class="box card" id="footbridge"><h3>Footbridge</h3><p>Three rats, 20 HP each. Both foothill paths meet at Near Bank. Keep an ally within two legal steps so the pack has fewer chances to focus an isolated hero.</p></article>
+          <article class="box card" id="high-pass"><h3>High Pass</h3><p>Five rats, 20 HP each. Use the lanes around the basalt outcrop. Clearing the pass opens the gate north to the Summit Approach.</p></article>
+          <article class="box card" id="summit"><h3>Sacred Pool</h3><p>From the Golden Rat Shrine, go west. Gather here and have one hero use <code>DRINK POOL</code> to heal everyone in the room.</p></article>
+          <article class="box card" id="finale"><h3>Rat King’s Throne</h3><p>From the shrine go north twice, then <code>KILL RAT KING</code>. The King marks one hero for his minions. Once the last minion falls, he leaves the throne and chases the standing hero with the lowest HP.</p></article>
+          <article class="box card"><h3>Rescue and Retry</h3><p>If every fighter is down, eligible teammates outside can have a short rescue window. A confirmed wipe or a throne-room victory starts a new expedition at Village Square.</p></article>
+          <article class="box card"><h3>Know Your Turn</h3><p>On the grid, M is Michael, K is Kobe, D is Daniel, and P is Professor N. The combat legend lists visible fighters in initiative order. Look for <strong>acting</strong>, <strong>next</strong>, and <strong>acted</strong>. Use <code>EXPLORE AVOID NOTICE</code> before opening combat to roll Stealth for initiative.</p></article>
+        </div>
+      </section>
+    </main>
+    <footer><a href="#top">Back to top ↑</a><span>Rat Mountain Odyssey · SWEN 783 MUD</span><a href="rat-mountain.html" target="_blank" rel="noopener">Open Siplet</a></footer>
+  </div>
+</body>
+</html>

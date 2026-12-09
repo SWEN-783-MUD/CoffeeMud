@@ -464,6 +464,12 @@ public class CMParties extends StdLibrary implements PartyLibrary
 	{
 		if((destination == null) || (step.startingRoom != step.source) || !isOriginalPosition(step))
 			return false;
+
+		// Enrollment can change after exit permissions are checked but before the departure commits.
+		final EncounterManager manager = step.source.getEncounterManager();
+		if((manager != null) && manager.restrictsTacticalTravel(step.player))
+			return false;
+
 		if(step.parent == null)
 			return true;
 		return isOriginalFollow(step) && canStartFollowing(step.parent)

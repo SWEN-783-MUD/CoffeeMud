@@ -38,6 +38,68 @@ TODO: parse out triggers, alias, etc from siplet.
     img[onclick]:hover {
         cursor: pointer;
     }
+    .tactical-display {
+        padding: .65em;
+        font-family: monospace;
+        line-height: 1.35;
+        overflow-x: auto;
+    }
+    .tactical-display pre {
+        margin: 0;
+        font: inherit;
+        white-space: pre-wrap;
+    }
+    .tactical-display .tactical-text-map {
+        white-space: pre;
+    }
+    .tactical-grid {
+        --tile: 1.8em;
+        --axis: 1.45em;
+        display: grid;
+        position: relative;
+        width: max-content;
+        margin: .35em 0 .8em;
+    }
+    .tactical-glyph-blue { color: #73bcff; }
+    .tactical-glyph-orange { color: #ffa052; }
+    .tactical-coordinate, .tactical-tile {
+        display: grid;
+        place-items: center;
+    }
+    .tactical-coordinate {
+        font-size: .78em;
+    }
+    .tactical-tile {
+        outline: 1px solid currentColor;
+        outline-offset: -1px;
+        outline-color: color-mix(in srgb, currentColor 26%, transparent);
+    }
+    .tactical-edge {
+        position: absolute;
+        background: currentColor;
+    }
+    .tactical-edge.horizontal {
+        width: var(--tile);
+        height: 3px;
+        transform: translateY(-50%);
+    }
+    .tactical-edge.vertical {
+        width: 3px;
+        height: var(--tile);
+        transform: translateX(-50%);
+    }
+    .tactical-edge.door {
+        box-sizing: border-box;
+        background: transparent;
+    }
+    .tactical-edge.horizontal.door {
+        height: 5px;
+        border-block: 1px solid currentColor;
+    }
+    .tactical-edge.vertical.door {
+        width: 5px;
+        border-inline: 1px solid currentColor;
+    }
 </style>
 </HEAD>
 <BODY>
@@ -86,7 +148,7 @@ var loadableScripts = [
     "js/util.js", "js/plugins.js", "js/ctxmenu.js", "js/binparser.js",
     "js/ansiparser.js", "js/telnetparser.js", "js/textparser.js", "js/filesys.js",
     "js/mspsupport.js", "js/mxpsupport.js", "js/mapper.js", "js/gmcp.js", 
-    "js/siplet.js", "js/pako_inflate.min.js"
+    "js/tactical.js?v=3", "js/siplet.js", "js/pako_inflate.min.js"
     
 ]
 function LoadJavaScript()

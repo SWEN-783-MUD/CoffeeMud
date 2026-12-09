@@ -160,7 +160,10 @@ public class Kill extends StdCommand
 		if(usesEncounterInitiation(mob))
 		{
 			if(CMLib.combat().postAttack(mob,target,mob.fetchWieldedItem()))
-				mob.tell(L("An encounter with @x1 is pending.",target.name(mob)));
+			{
+				if(!TacticalMap.show(mob) && (CMLib.encounters().getEncounter(mob) != null))
+					mob.tell(L("An encounter with @x1 was opened.",target.name(mob)));
+			}
 			else
 				CMLib.commands().postCommandFail(mob,origCmds,L("You cannot start an encounter with @x1 here.",target.name(mob)));
 			return false;

@@ -1112,7 +1112,12 @@ public class MUDFight extends StdLibrary implements CombatLibrary
 				boolean changed = false;
 				final double hpGain = CMath.parseMathExpression(stateHitPointRecoverFormula, vals, 0.0);
 
-				if((hpGain>0)&&(!CMLib.flags().isGolem(mob)))
+				// Encounter actors have no native victim, so isInCombat() alone would
+				// regenerate their HP as if resting. Defeated NPCs retain the KO effect
+				// after victory and must not silently recover when the room slot clears.
+				final boolean encounterOwnsHP=com.planet_ink.coffee_mud.Combat.EncounterHealth.isKnockedOut(mob)
+					|| (R!=null && R.getEncounterManager()!=null && R.getEncounterManager().controlsHealthRecovery(mob));
+				if((hpGain>0)&&(!CMLib.flags().isGolem(mob))&&(!encounterOwnsHP))
 					changed = !chgState.adjHitPoints((int)Math.round(hpGain),maxState) || changed;
 
 				vals[0]=((charStats.getStat(CharStats.STAT_INTELLIGENCE)+charStats.getStat(CharStats.STAT_WISDOM)));

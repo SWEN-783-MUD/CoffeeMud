@@ -187,6 +187,13 @@ public class HTTPReader implements HTTPIOHandler, ProtocolHandler, Runnable
 	 * Closes the IO channel and marks this handler as closed
 	 * Also waits until this runnable is no longer in progress
 	 */
+	/** {@inheritDoc} */
+	@Override
+	public void close()
+	{
+		closeChannels();
+	}
+
 	@Override
 	public void closeAndWait()
 	{

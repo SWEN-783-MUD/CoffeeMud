@@ -1,4 +1,5 @@
 package com.planet_ink.coffee_mud.Libraries;
+import com.planet_ink.coffee_mud.Combat.TacticalEncounterText;
 import com.planet_ink.coffee_mud.core.exceptions.BadEmailAddressException;
 import com.planet_ink.coffee_mud.core.interfaces.*;
 import com.planet_ink.coffee_web.util.CWThread;
@@ -127,6 +128,7 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 		char_effects_get,
 		char_login_credentials,
 		group,
+		tactical_snapshot,
 		room_info, // means they want room.wrongdir and room.enter and room.leave
 		room_exits,
 		room_items_inv,
@@ -2080,6 +2082,18 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 		return str.toString();
 	}
 
+	private String tacticalSnapshot(final Session session, final Map<String,Double> supportables)
+	{
+		if(!session.getClientTelnetMode(Session.TELNET_GMCP)
+		|| (!supportables.containsKey("tactical") && !supportables.containsKey("tactical.snapshot")))
+			return null;
+
+		final MOB viewer = session.mob();
+		final String packet = ((viewer != null) && (viewer.session() == session))
+			? TacticalEncounterText.packetFor(viewer, supportables.containsKey("tacticalboard")).orElse(null) : null;
+		return "tactical.snapshot " + (packet == null ? "{\"active\":false}" : packet);
+	}
+
 	protected String processGmcpStr(final Session session, final String jsonData,
 									final Map<String,Double> supportables,
 									final Map<Object,Object> reportables)
@@ -2124,6 +2138,8 @@ public class CMProtocols extends StdLibrary implements ProtocolLibrary
 				}
 				switch(cmd)
 				{
+				case tactical_snapshot:
+					return tacticalSnapshot(session, supportables);
 				case client:
 				case client_version:
 				case maplevel:

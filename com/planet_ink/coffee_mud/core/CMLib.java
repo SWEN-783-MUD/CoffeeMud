@@ -150,7 +150,9 @@ public class CMLib
 		GALACTIC(GalacticMap.class),
 		CITY(CityMap.class),
 		WORLDHUNT(WorldHuntLibrary.class),
-		PARTIES(PartyLibrary.class)
+		PARTIES(PartyLibrary.class),
+		ENCOUNTERS(EncounterLibrary.class),
+		TACTICALROOMS(TacticalRoomLibrary.class)
 		;
 
 		public final Class<?> ancestor;
@@ -858,6 +860,18 @@ public class CMLib
 	public static final PartyLibrary parties()
 	{
 		return (PartyLibrary)l().libraries[Library.PARTIES.ordinal()];
+	}
+
+	/** Returns the encounter command service for this host. */
+	public static final EncounterLibrary encounters()
+	{
+		return (EncounterLibrary)l().libraries[Library.ENCOUNTERS.ordinal()];
+	}
+
+	/** @return the tactical room layout service for this host */
+	public static final TacticalRoomLibrary tacticalRooms()
+	{
+		return (TacticalRoomLibrary)l().libraries[Library.TACTICALROOMS.ordinal()];
 	}
 
 	/**

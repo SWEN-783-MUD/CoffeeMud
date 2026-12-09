@@ -823,6 +823,18 @@ var MXP=function(sipwin)
 		}
 		
 		var definition=E.getFoldedDefinition(this.stripBadHTMLTags(text.replaceAll("&nbsp;", " ")));
+
+		// The Rat Mountain demo serves its welcome image from the same site as Siplet.
+		if(tag === 'IMAGE'
+		&& window.location.pathname === '/siplet/rat-mountain.html'
+		&& E.getAttributeValue('FNAME') === 'intro.jpg'
+		&& E.getAttributeValue('URL') === 'http://localhost:27744/images/mxp/')
+		{
+			E.setAttributeValue('URL', '/siplet/images/');
+			E.setAttributeValue('FNAME', 'icon.png');
+			E.setAttributeValue('H', '312');
+		}
+
 		if((endTag || selfCloser) 
 		&& ((E.bitmap & MXPBIT.COMMAND)==0)
 		&& (E.flag != null)

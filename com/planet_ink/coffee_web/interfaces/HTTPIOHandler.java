@@ -50,6 +50,9 @@ public interface HTTPIOHandler extends Runnable
 	 */
 	public String getName();
 
+	/** Closes the connection without waiting for its current request to finish. */
+	public void close();
+
 	/**
 	 * Force the io handler to close itself off to any future activity
 	 * If the runnable is running, wait until its done before returning
